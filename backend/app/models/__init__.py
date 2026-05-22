@@ -18,3 +18,4 @@ from app.models.webhook import WebhookEvent  # noqa: F401
 from app.models.sla import AgentCapacity, SlaEvent, SlaPolicy  # noqa: F401
 from app.models.flow import Flow, FlowExecution  # noqa: F401
 from app.models.bot import BotConfig, BotConfigCapability  # noqa: F401
+from app.models.webhook import WebhookEvent  # noqa: F401

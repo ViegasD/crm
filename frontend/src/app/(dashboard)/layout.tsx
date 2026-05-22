@@ -21,7 +21,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       const workspaces = r.data as Workspace[];
       setWorkspaces(workspaces);
       if (!currentWorkspace && workspaces.length > 0) setCurrentWorkspace(workspaces[0]);
-    });
+    }).catch((err) => console.error("[layout] workspacesApi.list failed:", err));
   }, [accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!accessToken) return null;

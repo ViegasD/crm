@@ -8,6 +8,7 @@ celery_app = Celery(
     backend=settings.redis_url,
     include=[
         "app.workers.tasks.media",
+        "app.workers.tasks.webhook",
     ],
 )
 
@@ -20,4 +21,10 @@ celery_app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        "replay-stale-webhooks": {
+            "task": "app.workers.tasks.webhook.replay_stale_webhook_events",
+            "schedule": 300,  # every 5 minutes
+        },
+    },
 )

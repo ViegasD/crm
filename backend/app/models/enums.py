@@ -150,3 +150,10 @@ class ChannelAccountStatus(str, enum.Enum):
     paused = "paused"
     error = "error"
     disconnected = "disconnected"
+
+
+class WebhookEventStatus(str, enum.Enum):
+    received = "received"
+    processing = "processing"
+    processed = "processed"
+    failed = "failed"

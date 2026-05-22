@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.base import NormalizedEvent
 from app.models.channel import ChannelAccount
 from app.models.contact import Contact, ContactPhone
 from app.models.conversation import (
@@ -21,6 +22,43 @@ from app.models.enums import (
 )
 from app.schemas.message import SendMessageRequest
 from app.channels.base import NormalizedEvent
+
+
+async def handle_inbound_normalized_event(
+    db: AsyncSession,
+    event: NormalizedEvent,
+) -> Message | None:
+    """Dispatcher: orchestrate contact/conversation lookup and message persistence
+    for a NormalizedEvent. Returns None for non-message events."""
+    if event.event_type != "message.received":
+        return None
+
+    workspace_id = UUID(event.workspace_id)
+    channel_account = await db.get(ChannelAccount, UUID(event.channel_account_id))
+    if channel_account is None:
+        return None
+
+    contact = await get_or_create_contact_by_phone(db, workspace_id, event.contact_phone)
+    conversation, _ = await get_or_create_conversation(db, workspace_id, channel_account, contact)
+
+    try:
+        msg_type = MessageType[event.message_type]
+    except KeyError:
+        msg_type = MessageType.text
+
+    return await persist_inbound_message(
+        db=db,
+        workspace_id=workspace_id,
+        conversation=conversation,
+        contact=contact,
+        channel_account=channel_account,
+        provider=event.provider,
+        external_message_id=event.external_message_id,
+        text=event.text,
+        message_type=msg_type,
+        attachments=event.attachments,
+        wamid=event.wamid,
+    )
 
 
 async def get_or_create_contact_by_phone(

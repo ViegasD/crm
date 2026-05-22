@@ -200,10 +200,45 @@ POST /webhooks/whatsapp/evolution   → validação HMAC ou Bearer token
 
 Cada endpoint: valida assinatura → parseia payload → normaliza para evento interno → publica na fila interna.
 
-> **Recomendação de produto:**
-> - **MVP:** Evolution Baileys — rápido, barato, zero burocracia
-> - **Produção séria:** Meta Cloud API direta ou BSP (Gupshup/360dialog)
-> - **Clientes que querem manter o celular:** tentar coexistência oficial primeiro; Evolution/Baileys apenas quando o cliente não puder ou não quiser entrar na API oficial
+> **Estratégia de provider — oficial-first:**
+> - **Produção (padrão):** Meta Cloud API direta ou BSP (Gupshup/360dialog) — compliance nativo, templates aprovados, campanhas, janela de 24h aplicada. Escolha obrigatória quando há requisito legal/fiscal.
+> - **Clientes que querem manter o celular:** coexistência oficial (Business App + Cloud API simultâneos) — recomendado antes de considerar Evolution/Baileys.
+> - **Evolution/Baileys:** modo suportado para casos em que o cliente não pode ou não quer entrar na API oficial. **Exige controles de auditoria obrigatórios** (ver seção "Evolution — Modo Jurídico Auditável"). Não é a escolha padrão de MVP.
+> - **Evolution Cloud API:** usa backend oficial da Meta via middleware Evolution; segue as mesmas regras de compliance da Meta Cloud API direta.
+
+---
+
+### Evolution — Modo Jurídico Auditável
+
+Quando `legal_audit = true` no workspace **ou** quando um canal usa Evolution/Baileys em produção com requisitos de compliance, o provider deve operar em **modo jurídico auditável**. Habilitar Evolution/Baileys sem esses controles é inaceitável em contextos com obrigação legal de rastreabilidade.
+
+**Requisitos obrigatórios no modo jurídico:**
+
+| Controle | Descrição |
+|---|---|
+| **Webhook ativo e monitorado** | Toda mensagem deve chegar ao CRM em tempo real. Ausência de webhook ativo = bloqueio do canal |
+| **Reconciliação periódica** | Celery job a cada 15 min: compara `message_identities` com histórico Evolution (`getMessages`) e detecta gaps |
+| **History sync na reconexão** | Ao reconectar instância Evolution: baixar mensagens perdidas antes de retomar processamento normal |
+| **`audit_gaps` registrados** | Toda janela de tempo sem mensagens quando deveria haver atividade é registrada como gap (ver tabela abaixo) |
+| **`audit_health_status`** | Status de saúde por `channel_account`: `healthy` \| `degraded` \| `critical` |
+| **Alertas de degradação** | WebSocket + e-mail ao admin quando status mudar para `degraded` ou `critical` |
+
+#### Tabela `audit_gaps`
+
+| Coluna | Tipo | Notas |
+|---|---|---|
+| `id` | UUID | PK |
+| `workspace_id` | UUID | FK → workspaces |
+| `channel_account_id` | UUID | FK → channel_accounts |
+| `gap_start` | TIMESTAMPTZ | Início do gap detectado |
+| `gap_end` | TIMESTAMPTZ | Fim do gap (null = ainda aberto) |
+| `gap_reason` | VARCHAR(100) | `disconnected` \| `webhook_failure` \| `reconciliation_failed` |
+| `resolved` | BOOLEAN | DEFAULT false |
+| `created_at` | TIMESTAMPTZ | DEFAULT now() |
+
+**Índices:** `(channel_account_id, gap_start)`, `(workspace_id, resolved)`
+
+> **Limite claro:** Evolution/Baileys com modo jurídico ativo não equivale a um provider oficial. O objetivo é minimizar lacunas e ter evidência de que controles estavam ativos — não eliminar o risco inerente de uma integração não oficial. Para compliance regulatório estrito, usar Meta Cloud API direta.
 
 ---
 
@@ -233,6 +268,8 @@ Cada endpoint: valida assinatura → parseia payload → normaliza para evento i
 - Supervisores visualizam ocupação em tempo real por agente e setor
 
 **Tabelas:** `agent_capacity` (limite por agente), `conversation_assignments` (atribuições ativas)
+
+**Atribuição atômica:** `UPDATE conversations SET assignee_id = :agent_id WHERE id = :conv_id AND assignee_id IS NULL RETURNING id` — garante que dois workers não atribuam a mesma conversa simultaneamente. O counter de capacidade do agente é decrementado dentro da mesma transação para evitar over-assignment.
 
 ---
 
@@ -281,10 +318,17 @@ Supervisores e admins podem exportar conversas para análise externa, backup ou 
 - **Todas as conversas** — export global com filtros opcionais (período, canal, setor, agente, etiqueta, status)
 - **Conversas selecionadas** — seleção manual via checkbox no inbox ou lista de resultados
 
-**Formatos:**
+**Dois níveis de exportação:**
+
+- **Exportação operacional** — CSV, XLSX, JSON, PDF simples. TTL de download: 24h. Para análise interna e dashboards externos.
+- **Exportação jurídica** — pacote ZIP contendo: PDF do transcript + `manifest.json` (metadados de todas as mensagens) + `checksums.sha256` + mídias originais. TTL de download: 7 dias. Registrado obrigatoriamente em `security_audit_logs` com hash do arquivo gerado. Para disputas legais, auditorias e compliance.
+
+**Formatos disponíveis:**
 - **CSV** — metadados da conversa (id, canal, agente, contato, timestamps, status, etiquetas, tempo de resposta, tempo de resolução)
+- **XLSX** — metadados em planilha formatada (equivalente ao CSV com formatação)
 - **JSON** — conversa completa incluindo todas as mensagens, participantes e eventos
 - **PDF** — transcript formatado por conversa (útil para compliance e disputas)
+- **evidence_zip** — pacote jurídico completo: PDF + `manifest.json` + `checksums.sha256` + mídias originais em ZIP
 
 **Conteúdo exportável por conversa:**
 - Cabeçalho: canal, agente atribuído, contato, setor, período, etiquetas
@@ -295,6 +339,16 @@ Supervisores e admins podem exportar conversas para análise externa, backup ou 
 - Exportação registrada em `security_audit_logs` (quem exportou, filtros usados, volume, IP)
 - Permissão de exportação configurável por role (admin pode restringir agentes)
 - Dados de contato anonimizáveis na exportação (modo LGPD)
+
+**Regra hard de exportação por role (aplicada no backend, não só no frontend):**
+
+| Role | Exportação operacional | Exportação jurídica (evidence_zip) |
+|---|---|---|
+| **Agente** | ❌ Bloqueado | ❌ Bloqueado |
+| **Supervisor** | ✅ Conversas do próprio setor | ⚠️ Requer permissão explícita do admin |
+| **Admin** | ✅ Qualquer conversa do workspace | ✅ Com log obrigatório em `security_audit_logs` |
+
+Download registrado inclui: `requested_by`, filtros usados, volume de conversas, hash do arquivo gerado, IP de origem, timestamp.
 
 **Implementação:** geração assíncrona para volumes grandes (job em fila) + notificação por e-mail com link de download temporário (TTL 24h).
 
@@ -452,6 +506,17 @@ O nó `bot` referencia um `bot_config` e entrega controle total ao seu loop agê
 - `on_error: abort` — marca `flow_execution` com status `error` e interrompe
 - Chamada feita pelo executor (backend), nunca pelo frontend — evita exposição de tokens
 
+**Segurança obrigatória — proteção contra SSRF:** O nó `http_request` **não deve ser liberado no primeiro release** do flow builder. Quando implementado, exige todas as seguintes proteções:
+
+| Proteção | Requisito |
+|---|---|
+| **Blocklist de IPs privados** | Bloquear RFC 1918 (10.x, 172.16–31.x, 192.168.x), localhost (127.x, ::1), metadados de cloud (169.254.169.254), redes Docker internas |
+| **Validação de DNS** | Resolver o hostname antes de conectar e verificar o IP resolvido contra a blocklist (previne DNS rebinding) |
+| **Timeout máximo** | 10s (conexão + leitura combinados) |
+| **Limite de resposta** | 1 MB máximo — rejeitar respostas maiores |
+| **Allowlist por workspace** | Admin configura domínios permitidos; chamadas a domínios fora da allowlist são bloqueadas |
+| **Idempotency key** | Gerado por `(flow_execution_id, node_id)` — permite retentativas seguras sem duplicar efeitos colaterais |
+
 #### Modelo de dados do grafo
 
 ```python
@@ -547,9 +612,19 @@ Assistente inline no inbox para o agente humano — **não é o bot autônomo**,
 
 ---
 
-### Armazenamento de Mídia (MinIO)
+### Armazenamento de Mídia (S3-Compatible Object Storage)
 
-Todo arquivo binário (imagens, áudios, vídeos, documentos) é armazenado no MinIO. O banco de dados nunca guarda binários — apenas a referência (`key`).
+Todo arquivo binário (imagens, áudios, vídeos, documentos) é armazenado em object storage S3-compatible. O banco de dados nunca guarda binários — apenas a referência via `media_object_id`.
+
+**Três modos de operação:**
+
+| Modo | Tecnologia | Uso |
+|---|---|---|
+| `self_hosted` | MinIO (Docker/VPS) | Controle total, custo baixo, exige operação da infra |
+| `cloud` | AWS S3, Cloudflare R2, Google GCS | Sem infra própria, custo variável, produção cloud-native |
+| `hybrid` | MinIO principal + bucket cloud como backup | RPO configurável por workspace — **não é HA**, é backup durável |
+
+> Em modo `hybrid`, o bucket cloud recebe cópias assíncronas após upload. Falha no backup não bloqueia a operação — é registrada em `security_audit_logs`. RTO para restauração do backup deve ser documentado por workspace.
 
 #### Estrutura de buckets
 
@@ -600,7 +675,7 @@ Arquivos fora da allowlist são rejeitados com 422 antes de atingir o MinIO.
 #### Download / visualização
 
 - Frontend nunca acessa MinIO diretamente com credenciais permanentes
-- Backend gera **presigned URL** (TTL 1h) sob demanda: `GET /api/v1/media/presign?key={key}`
+- Backend gera **presigned URL** (TTL 1h) sob demanda: `GET /api/v1/media/{media_object_id}/presign` — valida `workspace_id` + permissão do usuário antes de assinar (previne IDOR por `key` guessing via query string)
 - Frontend usa a presigned URL diretamente para download/preview
 - Para exports (`export_jobs`), presigned URL com TTL 24h
 
@@ -635,7 +710,7 @@ POST /webhooks/facebook/meta
 POST /webhooks/telegram/{bot_id}
 ```
 
-**Pipeline de validação (por provider):**
+**Pipeline de validação e ingestão durável (por provider):**
 ```
 Recebe POST
 → identifica provider pelo path
@@ -644,10 +719,13 @@ Recebe POST
 → compara com assinatura recebida (timing-safe, constant-time compare)
 → rejeita 403 se inválido
 → rejeita 403 se timestamp > 5min (replay attack)
-→ normaliza payload para evento interno
-→ publica na fila
-→ retorna 200 imediatamente (processamento é assíncrono)
+→ persiste em webhook_events (status = 'received')  ← ponto durável antes do 200
+→ retorna 200 imediatamente
+→ [async] worker Celery lê webhook_events, normaliza, processa, atualiza status
+→ [async] em falha: status = 'failed', retry com backoff exponencial
 ```
+
+> **Nenhum webhook é descartado silenciosamente.** Se a fila Redis cair, o worker faz replay de `webhook_events WHERE status = 'received' AND created_at > now() - interval '1 hour'`.
 
 - Cada `channel_account` tem seu próprio `webhook_secret` armazenado criptografado no banco (tabela `channel_credentials`)
 - Middleware de validação separado por provider — não reutilizar a mesma lógica entre Meta, Gupshup e Evolution pois os headers e formatos diferem
@@ -675,7 +753,7 @@ Recebe POST
 - Role mapeada pelo provedor via atributos SAML
 - Opção de forçar SSO no workspace (desabilita login por senha)
 
-**Biblioteca:** `passport-saml` ou `next-auth` com provider SAML customizado
+**Implementação (P3):** SSO implementado no **backend FastAPI** usando `python-saml` (SAML 2.0) ou `authlib` (OIDC/OAuth2). O frontend Next.js não autentica diretamente com o IdP — recebe JWT do backend exatamente como no fluxo normal de login. **Não usar `passport-saml`, `next-auth` ou qualquer biblioteca Node.js para SSO** — auth é responsabilidade exclusiva do FastAPI.
 
 ---
 
@@ -901,7 +979,7 @@ Todas as integrações são configuráveis por workspace via painel de configura
 | Componente | Descrição |
 |---|---|
 | **Taxa base mensal** | Valor fixo por workspace, definido pelo tier do plano (Free / Starter / Pro / Enterprise) |
-| **Por assento (bot)** | Valor mensal × número de `bot_configs` ativos no workspace ao final do período |
+| **Por assento de bot** | Valor mensal × número de `bot_configs` ativos no workspace ao final do período — cobrado separadamente de assentos humanos |
 | **Por uso (LLM)** | Custo variável baseado em tokens consumidos por chamadas LLM; rastreado via `litellm.completion_cost()` com markup da plataforma |
 
 - **Processador de pagamentos:** Stripe (subscriptions + usage-based invoicing via API).
@@ -982,7 +1060,8 @@ Quando um workspace atinge os limites definidos em `plans` (`max_agents`, `max_f
 
 | Limite | Verificado em | Endpoint afetado |
 |---|---|---|
-| `max_agents` | `bot_configs` ativos | `POST /api/v1/bot-configs` |
+| `max_users` | `user_workspace_memberships` ativos | `POST /api/v1/workspaces/{id}/members` |
+| `max_bot_configs` | `bot_configs` ativos | `POST /api/v1/bot-configs` |
 | `max_flows` | `flows` ativos | `POST /api/v1/flows` |
 | `max_channel_accounts` | `channel_accounts` ativos | `POST /api/v1/channel-accounts` |
 
@@ -1075,7 +1154,7 @@ ORDER BY 1;
 | **Real-time** | FastAPI WebSockets (`websockets`) ou Server-Sent Events |
 | **Fila / Cache** | Redis — `redis-py` (asyncio) |
 | **Task Queue** | Celery + Redis (campanhas em massa, exports assíncronos) |
-| **Object Storage** | MinIO (S3-compatible) — self-hosted; substituível por AWS S3 em prod |
+| **Object Storage** | S3-Compatible Object Storage em 3 modos: `self_hosted` (MinIO), `cloud` (AWS S3 / R2), `hybrid` (MinIO + backup cloud) |
 | **WhatsApp** | Evolution API |
 | **Deploy (atual)** | Docker Compose (local/VPS) |
 | **Deploy (futuro)** | AWS — ECS/Fargate (app) + RDS (postgres) + ElastiCache (redis) |
@@ -1108,7 +1187,7 @@ ORDER BY 1;
 - **LiteLLM**: interface unificada para todos os providers LLM. Uma única chamada `litellm.completion(model="gpt-4o", ...)` ou `litellm.completion(model="claude-3-5-sonnet", ...)` — troca de provider é apenas uma string. Suporta fallback automático entre providers (`fallbacks=[...]`), retry policy, cost tracking por chamada e streaming unificado. Chaves de API de cada provider armazenadas criptografadas no banco e injetadas em runtime via `litellm.api_key` ou variáveis de ambiente.
 - **Real-time**: FastAPI suporta WebSocket nativamente via `websockets`. SSE disponível via `StreamingResponse` para casos mais simples (ex: Copilot de IA).
 - **Celery + Redis**: campanhas em massa, exportações de dados e geração de embeddings rodam em workers Celery separados. Redis como broker e result backend.
-- **MinIO**: armazenamento de objetos S3-compatible self-hosted. Bucket por workspace (`ws-{workspace_id}`). API compatível com `boto3` / `aiobotocore` — troca para AWS S3 é apenas mudar endpoint + credenciais. Presigned URLs para download direto pelo frontend (evita proxy pelo backend).
+- **Object Storage**: S3-compatible (`boto3` / `aiobotocore`). Bucket por workspace (`ws-{workspace_id}`). Troca de provider (MinIO → AWS S3 → R2) é apenas mudar endpoint + credenciais. Presigned URLs para download direto pelo frontend (evita proxy pelo backend). Modo configurado por workspace em `integration_configs`.
 - **CORS**: configurado no FastAPI para aceitar requisições do frontend Next.js.
 - **Railway removido**: infraestrutura gerenciada manualmente (Docker Compose) ou futuramente via AWS ECS tasks.
 
@@ -1251,8 +1330,14 @@ CREATE TYPE campaign_contact_st AS ENUM ('pending', 'sent', 'delivered', 'read',
 CREATE TYPE audit_log_type      AS ENUM ('conversation_snapshot', 'flow_log');
 CREATE TYPE integration_type    AS ENUM ('slack', 'notion', 'linear', 'shopify', 'google', 'microsoft',
                                          'nfe_provider');
-CREATE TYPE export_format       AS ENUM ('csv', 'xlsx', 'json');
+CREATE TYPE export_format       AS ENUM ('csv', 'xlsx', 'json', 'pdf', 'evidence_zip');
 CREATE TYPE export_status       AS ENUM ('queued', 'processing', 'done', 'failed');
+CREATE TYPE media_status        AS ENUM ('pending_download', 'downloading', 'stored',
+                                         'failed_download', 'failed_upload',
+                                         'provider_url_expired', 'deleted');
+CREATE TYPE conversation_control_owner AS ENUM ('unassigned', 'human_agent', 'bot',
+                                                'external_app', 'system');
+CREATE TYPE webhook_processing_status  AS ENUM ('received', 'processing', 'processed', 'failed');
 CREATE TYPE flow_trigger_type   AS ENUM ('message_received', 'keyword_match',
                                          'conversation_created', 'campaign_reply',
                                          'manual', 'schedule');
@@ -1518,6 +1603,7 @@ Credenciais separadas da conta — criptografadas individualmente. Uma conta pod
 | `sector_id` | UUID | FK → sectors NULLABLE | |
 | `active_flow_execution_id` | UUID | FK → flow_executions NULLABLE | Execução de fluxo ativa nesta conversa |
 | `status` | conversation_status | DEFAULT 'open' | |
+| `control_owner` | conversation_control_owner | DEFAULT 'unassigned' | Quem tem controle da conversa: `unassigned` \| `human_agent` \| `bot` \| `external_app` \| `system` |
 | `sla_status` | sla_status | DEFAULT 'ok' | |
 | `priority` | conv_priority | DEFAULT 'medium' | |
 | `channel_meta` | JSONB | DEFAULT '{}' | Metadados do canal (thread_id, story_id, etc.) |
@@ -1791,7 +1877,9 @@ Fluxos são workspace-scoped e funcionam como orquestradores. Bot configs são e
 
 **Índices:** `(conversation_id, status)`, `(flow_id, started_at DESC)`, `(workspace_id, status)`
 
-#### `tool_executions`
+**Proteção contra race conditions:**
+- **Índice único parcial:** `CREATE UNIQUE INDEX flow_exec_one_running_per_conv ON flow_executions (conversation_id) WHERE status = 'running'` — impede duas execuções `RUNNING` simultâneas na mesma conversa
+- **Snapshot de versão:** ao criar uma `flow_execution`, salvar `flows.version` em `flow_executions.flow_snapshot_version`. O executor usa sempre a definição do momento de criação (`nodes_data` lido uma vez no início) — nunca re-lê `flows.nodes_data` mid-execution para evitar comportamento inconsistente em flows sendo editados simultaneamente
 | Coluna | Tipo | Constraints | Notas |
 |---|---|---|---|
 | `id` | UUID | PK | |
@@ -1990,6 +2078,48 @@ Fluxos são workspace-scoped e funcionam como orquestradores. Bot configs são e
 
 **Índices:** `(workspace_id, created_at DESC)`, `(user_id, created_at DESC)`, `(action, created_at DESC)`
 
+#### `media_objects`
+
+Tabela central de rastreamento de todos os arquivos binários armazenados. Substitui o uso direto de `key` bruta em `messages.attachments`, permitindo rastreamento de status, checksum e origem do provider.
+
+| Coluna | Tipo | Constraints | Notas |
+|---|---|---|---|
+| `id` | UUID | PK DEFAULT gen_random_uuid() | |
+| `workspace_id` | UUID | FK → workspaces NOT NULL | |
+| `conversation_id` | UUID | FK → conversations NULLABLE | |
+| `message_id` | UUID | FK → messages NULLABLE | |
+| `storage_config_id` | UUID | FK → integration_configs NULLABLE | Conta S3/MinIO usada |
+| `bucket_name` | VARCHAR(255) | NOT NULL | |
+| `object_key` | VARCHAR(1024) | NOT NULL | Caminho completo no bucket |
+| `original_filename` | VARCHAR(500) | NULLABLE | Nome original enviado pelo provider |
+| `mime_type` | VARCHAR(100) | NULLABLE | |
+| `size_bytes` | BIGINT | NULLABLE | |
+| `checksum_sha256` | VARCHAR(64) | NULLABLE | Hash SHA-256 do arquivo armazenado |
+| `provider_media_id` | VARCHAR(255) | NULLABLE | ID da mídia no provider (ex: `media_id` da Meta) |
+| `status` | media_status | DEFAULT 'pending_download' | Estado da máquina de estados do objeto |
+| `captured_at` | TIMESTAMPTZ | NULLABLE | Quando o provider enviou a mídia |
+| `created_at` | TIMESTAMPTZ | DEFAULT now() | |
+| `updated_at` | TIMESTAMPTZ | DEFAULT now() | |
+
+**Índices:** `(workspace_id, status)`, `(message_id)`, `(workspace_id, provider_media_id)`
+
+> **Migração gradual:** `messages.attachments` JSONB continua existindo por compatibilidade, mas novos uploads referenciam `media_object_id`. Attachments JSONB passa a armazenar `{media_object_id, key, bucket, name, mime_type, size_bytes}` — `media_object_id` como referência canônica.
+
+#### `audit_gaps`
+
+| Coluna | Tipo | Notas |
+|---|---|---|
+| `id` | UUID | PK |
+| `workspace_id` | UUID | FK → workspaces |
+| `channel_account_id` | UUID | FK → channel_accounts |
+| `gap_start` | TIMESTAMPTZ | Início do gap detectado |
+| `gap_end` | TIMESTAMPTZ | Fim do gap (null = ainda aberto) |
+| `gap_reason` | VARCHAR(100) | `disconnected` \| `webhook_failure` \| `reconciliation_failed` |
+| `resolved` | BOOLEAN | DEFAULT false |
+| `created_at` | TIMESTAMPTZ | DEFAULT now() |
+
+**Índices:** `(channel_account_id, gap_start)`, `(workspace_id, resolved)`
+
 ---
 
 ### Domínio 13 — Integrações & Misc
@@ -2033,6 +2163,26 @@ Fluxos são workspace-scoped e funcionam como orquestradores. Bot configs são e
 
 **Índices:** `(user_id, read, created_at DESC)`
 
+#### `webhook_events` *(durable ingestion buffer)*
+
+Tabela de recebimento durável de todos os webhooks. Garante que nenhum evento seja perdido caso o worker Celery esteja temporariamente indisponível.
+
+| Coluna | Tipo | Constraints | Notas |
+|---|---|---|---|
+| `id` | UUID | PK DEFAULT gen_random_uuid() | |
+| `workspace_id` | UUID | FK → workspaces NULLABLE | Preenchido após validação do canal |
+| `channel_account_id` | UUID | FK → channel_accounts NULLABLE | |
+| `provider` | VARCHAR(50) | NOT NULL | `meta` \| `gupshup` \| `evolution` \| `telegram` \| `stripe` \| ... |
+| `raw_headers` | JSONB | NOT NULL | Headers completos do request HTTP |
+| `raw_body` | TEXT | NOT NULL | Payload bruto (antes de parsear) |
+| `signature_valid` | BOOLEAN | NOT NULL | Resultado da validação HMAC |
+| `status` | webhook_processing_status | DEFAULT 'received' | |
+| `processed_at` | TIMESTAMPTZ | NULLABLE | |
+| `error` | TEXT | NULLABLE | Mensagem de erro se `status = 'failed'` |
+| `created_at` | TIMESTAMPTZ | DEFAULT now() | |
+
+**Índices:** `(provider, status, created_at)`, `(channel_account_id, created_at)`
+
 ---
 
 ### Domínio 14 — Billing
@@ -2046,7 +2196,8 @@ Fluxos são workspace-scoped e funcionam como orquestradores. Bot configs são e
 | `base_price_brl` | DECIMAL(10,2) | NOT NULL DEFAULT 0 | Taxa base mensal em BRL |
 | `price_per_agent_brl` | DECIMAL(10,2) | NOT NULL DEFAULT 0 | Preço por bot_config ativo/mês |
 | `llm_markup_pct` | DECIMAL(5,4) | NOT NULL DEFAULT 0.30 | Markup sobre custo LLM bruto (0.30 = 30%) |
-| `max_agents` | INT | NULLABLE | NULL = ilimitado |
+| `max_users` | INT | NULLABLE | NULL = ilimitado — Máximo de membros humanos (`user_workspace_memberships`) |
+| `max_bot_configs` | INT | NULLABLE | NULL = ilimitado — Máximo de `bot_configs` ativos |
 | `max_flows` | INT | NULLABLE | NULL = ilimitado |
 | `max_channel_accounts` | INT | NULLABLE | NULL = ilimitado |
 | `features` | JSONB | DEFAULT '{}' | Flags de features do plano |
@@ -2102,7 +2253,7 @@ Fluxos são workspace-scoped e funcionam como orquestradores. Bot configs são e
 | `period_start` | TIMESTAMPTZ | NOT NULL | |
 | `period_end` | TIMESTAMPTZ | NOT NULL | |
 | `status` | invoice_status | DEFAULT 'draft' | |
-| `seat_count` | INT | NOT NULL DEFAULT 0 | Número de bot_configs ativos no período |
+| `seat_count` | INT | NOT NULL DEFAULT 0 | Número de `bot_configs` ativos no período (assentos de bot) |
 | `base_amount_brl` | DECIMAL(10,2) | NOT NULL DEFAULT 0 | Taxa base do plano |
 | `seat_amount_brl` | DECIMAL(10,2) | NOT NULL DEFAULT 0 | `seat_count * price_per_agent_brl` |
 | `usage_amount_brl` | DECIMAL(12,6) | NOT NULL DEFAULT 0 | SUM(billed_cost_brl) do período |
@@ -2208,3 +2359,23 @@ workspaces
 | `conversation:typing:{id}` | 5s | Indicador de digitação no inbox |
 | `rate_limit:{key}` | variável | Rate limiting de webhooks e API |
 | `billing:month:{workspaceId}:{YYYY-MM}` | 1h | Total acumulado do mês (`SUM(billed_cost_brl)`) para o sidebar persistente — invalidado em cada insert de `llm_usage_records` |
+
+---
+
+### Máquinas de Estado
+
+Lista de todas as máquinas de estado da plataforma. Toda transição deve ser registrada com evento correspondente em `conversation_events` ou `security_audit_logs`.
+
+| Entidade | Transições principais | Enum/Campo |
+|---|---|---|
+| `conversations.status` | `open → in_progress → resolved ↔ pending` | `conversation_status` |
+| `conversations.control_owner` | `unassigned → human_agent \| bot \| external_app \| system` | `conversation_control_owner` |
+| `conversations.sla_status` | `ok → at_risk → violated` | `sla_status` |
+| `messages.delivery_status` | `sent → delivered → read \| failed` | em `messages.metadata` JSONB |
+| `media_objects.status` | `pending_download → downloading → stored \| failed_download \| failed_upload \| provider_url_expired → deleted` | `media_status` |
+| `flow_executions.status` | `running → waiting_input \| completed \| error \| cancelled` | `flow_exec_status` |
+| `export_jobs.status` | `queued → processing → done \| failed` | `export_status` |
+| `channel_accounts.status` | `active → paused \| error \| disconnected` | VARCHAR — considerar enum futuro |
+| `audit_health_status` (Evolution) | `healthy → degraded → critical` | campo em `channel_accounts` ou derivado de `audit_gaps` |
+| `webhook_events.status` | `received → processing → processed \| failed` | `webhook_processing_status` |
+| `workspace_subscriptions.status` | `trialing → active → past_due → cancelled \| paused` | `subscription_status` |

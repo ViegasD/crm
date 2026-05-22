@@ -239,5 +239,5 @@ export const mediaApi = {
       { headers: { "Content-Type": "multipart/form-data" } }
     );
   },
-  presign: (key: string) => api.get<{ url: string }>("/api/v1/media/presign", { params: { key } }),
+  presign: (mediaObjectId: string) => api.get<{ url: string }>(`/api/v1/media/${mediaObjectId}/presign`),
 };
