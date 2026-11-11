@@ -13,6 +13,8 @@ A entrada principal e o [README do projeto](../README.md). Para decidir o que co
 
 ## Ordem de leitura recomendada
 
+Para outro colaborador/agente entrando em paralelo: [handoff de colaboracao](context/HANDOFF_AGENTE_COLABORADOR_2026-11-11.md), incluindo baseline Git, tarefas candidatas e limites de trabalho compartilhado.
+
 1. [Handoff](context/HANDOFF_COMPLETO.md).
 2. [Realinhamento atual](planning/REALINHAMENTO_2026-11-11.md).
 3. [Integracao e validacao](reports/INTEGRACAO_VALIDACAO_2026-11-11.md).
