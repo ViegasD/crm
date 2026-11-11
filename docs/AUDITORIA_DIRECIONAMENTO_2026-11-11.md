@@ -2,6 +2,8 @@
 
 Data: 11/11/2026. Avaliação do checkout local, incluindo alterações ainda não commitadas. Esta auditoria não altera código de produto nem status no ClickUp.
 
+> Atualizacao posterior no mesmo dia: a auditoria abaixo preserva o retrato anterior ao fetch. Foram encontrados commits remotos com implementacao Stage 9 e timeline, ausentes daquele checkout. O usuario autorizou integracao e realinhamento do ClickUp. Consulte `REALINHAMENTO_2026-11-11.md` e `INTEGRACAO_VALIDACAO_2026-11-11.md` para o estado posterior; ausencia local nao deve ser interpretada como ausencia nas branches remotas.
+
 ## Parecer
 
 O MVP mudou para gestão de entregas de marketing e e-commerce. O repositório e o planejamento no ClickUp ainda representam principalmente atendimento omnichannel/CRM. Há uma fundação reutilizável, mas o fluxo principal do novo produto ainda não foi implementado. Percentuais de conclusão do roadmap antigo não medem o avanço do novo MVP.

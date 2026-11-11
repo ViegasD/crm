@@ -1,5 +1,7 @@
 # Realinhamento do CRM2 - 11/11/2026
 
+> Decisao posterior do usuario: excluir tarefas legadas e definir datas com inicio em 16/11/2026. A preservacao descrita abaixo registra a primeira etapa; a exclusao autorizada tem backup externo e registro em `CLICKUP_LEGACY_DELETION_2026-11-11.json`. A trilha ativa passa a conter apenas as sete listas MVP, com 30 tarefas. Cronograma provisorio de 20 dias uteis: 16/11 a 14/12/2026, conforme `CLICKUP_SCHEDULE_2026-11-11.json`.
+
 ## Diretriz e organizacao do trabalho
 
 Confirmado pela conversa de 09/11: priorizar gestao de entregas de marketing e e-commerce; comercial fica em segundo plano. O usuario autorizou reorganizar ClickUp e integrar trabalho remoto em 11/11.

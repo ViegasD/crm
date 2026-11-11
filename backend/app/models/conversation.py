@@ -7,11 +7,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, gen_uuid
 from app.models.enums import (
+    CannedVisibility,
     ConvEventType,
     ConvPriority,
     ConversationStatus,
     MessageOrigin,
     MessageType,
+    ReopenMode,
     SenderType,
     SlaStatus,
     WhatsAppProvider,
@@ -55,6 +57,14 @@ class Conversation(Base, TimestampMixin):
     unread_agent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     first_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    service_reason_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("service_reasons.id", ondelete="SET NULL"), nullable=True
+    )
+    resolve_note: Mapped[str | None] = mapped_column(String, nullable=True)
+    sla_policy_override_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sla_policies.id", ondelete="SET NULL"), nullable=True
+    )
 
     messages: Mapped[list["Message"]] = relationship(back_populates="conversation", cascade="all, delete-orphan")
     events: Mapped[list["ConversationEvent"]] = relationship(
@@ -152,8 +162,12 @@ class Label(Base, TimestampMixin):
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("label_categories.id", ondelete="SET NULL"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     color: Mapped[str] = mapped_column(String(7), nullable=False)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class ConversationLabel(Base, TimestampMixin):
@@ -193,11 +207,40 @@ class ConversationParticipant(Base, TimestampMixin):
     conversation: Mapped["Conversation"] = relationship(back_populates="participants")
 
 
+class ConversationPolicy(Base, TimestampMixin):
+    """Per-workspace (or per-sector override) policy controlling how inbound
+    messages on an already-resolved conversation are handled: reopen the same
+    conversation/protocol, or start a brand-new protocol.
+
+    A row with sector_id=NULL is the workspace default. A row with sector_id set
+    overrides the workspace default for conversations belonging to that sector.
+    """
+
+    __tablename__ = "conversation_policies"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "sector_id", name="uq_conv_policy_ws_sector"),
+        Index("ix_conv_policy_ws", "workspace_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=gen_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    sector_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sectors.id", ondelete="CASCADE"), nullable=True
+    )
+    reopen_mode: Mapped[ReopenMode] = mapped_column(default=ReopenMode.window, nullable=False)
+    reopen_window_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
+    # When a brand-new protocol is created from a reopen-policy decision, optionally
+    # auto-assign to the previous assignee instead of going back to the queue.
+    inherit_assignee_on_new: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
 class CannedResponse(Base, TimestampMixin):
     __tablename__ = "canned_responses"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "shortcut"),
         Index("ix_canned_ws_active", "workspace_id", "active"),
+        Index("ix_canned_shortcut_lookup", "workspace_id", "shortcut"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=gen_uuid)
@@ -207,7 +250,18 @@ class CannedResponse(Base, TimestampMixin):
     sector_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("sectors.id", ondelete="SET NULL"), nullable=True
     )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("canned_response_categories.id", ondelete="SET NULL"), nullable=True
+    )
+    visibility: Mapped[CannedVisibility] = mapped_column(
+        default=CannedVisibility.workspace, nullable=False
+    )
+    language: Mapped[str | None] = mapped_column(String(10), nullable=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     shortcut: Mapped[str] = mapped_column(String(100), nullable=False)
     content: Mapped[str] = mapped_column(String, nullable=False)
+    attachments: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

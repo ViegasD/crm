@@ -157,37 +157,33 @@ async def get_or_create_conversation(
     channel_account: ChannelAccount,
     contact: Contact,
 ) -> tuple[Conversation, bool]:
-    """Returns (conversation, created). Reuses open/pending conv for same contact+channel."""
-    result = await db.execute(
-        select(Conversation).where(
-            Conversation.workspace_id == workspace_id,
-            Conversation.channel_account_id == channel_account.id,
-            Conversation.contact_id == contact.id,
-            Conversation.status.in_([ConversationStatus.open, ConversationStatus.in_progress]),
-        )
-    )
-    conv = result.scalar_one_or_none()
-    if conv:
-        return conv, False
+    """Resolve which conversation an inbound message should belong to.
 
-    conv = Conversation(
+    Delegates to ``timeline_service.resolve_inbound_conversation`` which applies
+    the workspace/sector ``ConversationPolicy``:
+
+    - existing open conversation → reuse it
+    - last resolved conversation within the reopen window (or always_reopen) → reopen + emit ``auto_reopened`` event
+    - otherwise → brand-new conversation/protocol + emit ``new_protocol_created`` event
+
+    Returns ``(conversation, created)`` for backward-compat with callers that
+    only care about whether the row was just inserted.
+    """
+    from app.services.timeline_service import resolve_inbound_conversation
+
+    resolution = await resolve_inbound_conversation(
+        db,
         workspace_id=workspace_id,
-        channel_account_id=channel_account.id,
         contact_id=contact.id,
-        sector_id=channel_account.sector_id,
+        channel_account_id=channel_account.id,
+        sector_id_hint=channel_account.sector_id,
     )
-    db.add(conv)
-    await db.flush()
-
-    db.add(ConversationEvent(
-        workspace_id=workspace_id,
-        conversation_id=conv.id,
-        type=ConvEventType.opened,
-        actor_type="system",
-        payload={},
-    ))
-    await db.flush()
-    return conv, True
+    # Sector inheritance: if a brand-new conversation was created and the
+    # channel account has a default sector, attach it so SLA/routing still apply
+    if resolution.action == "new" and resolution.conversation.sector_id is None:
+        resolution.conversation.sector_id = channel_account.sector_id
+        await db.flush()
+    return resolution.conversation, resolution.action == "new"
 
 
 def build_idempotency_key(provider: str, channel_account_id: UUID, external_message_id: str) -> str:
@@ -250,6 +246,18 @@ async def persist_inbound_message(
         idempotency_key=idempotency_key,
         direction="inbound",
     ))
+
+    # Timeline marker
+    from app.services.timeline_service import log_message_event
+
+    await log_message_event(
+        db,
+        workspace_id=workspace_id,
+        conversation_id=conversation.id,
+        direction="inbound",
+        message_id=msg.id,
+        actor_type="contact",
+    )
 
     # Increment unread count
     conversation.unread_agent_count += 1
@@ -325,6 +333,40 @@ async def persist_normalized_event(
     )
     if not is_duplicate:
         await enqueue_inbound_media_downloads(db, channel_account, msg)
+        # Auto-wake snooze when the customer sends a new inbound message
+        from sqlalchemy import delete as sa_delete
+
+        from app.models.catalog import ConversationSnooze
+
+        await db.execute(
+            sa_delete(ConversationSnooze).where(
+                ConversationSnooze.conversation_id == conversation.id
+            )
+        )
+
+        if channel_account.auto_assignment and not conversation.assignee_id:
+            from app.services.sla_service import assign_conversation_if_needed
+
+            await assign_conversation_if_needed(db, conversation, method="inbound_auto")
+
+        try:
+            from app.services.external_webhooks import emit_event
+
+            await emit_event(
+                channel_account.workspace_id,
+                "message.received",
+                {
+                    "conversation_id": str(conversation.id),
+                    "message_id": str(msg.id),
+                    "channel_account_id": str(channel_account.id),
+                    "contact_id": str(contact.id),
+                    "provider": event.provider,
+                    "message_type": event.message_type,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
         try:
             from app.services.flow_executor import run_message_received_flows
         except ModuleNotFoundError:
@@ -401,7 +443,27 @@ async def send_agent_message(
     if not conversation.first_replied_at and not body.is_note:
         conversation.first_replied_at = datetime.now(timezone.utc)
 
+    try:
+        from app.services.presence_idle import mark_agent_active
+
+        await mark_agent_active(workspace_id, agent_id)
+    except Exception:  # noqa: BLE001
+        pass
+
     await db.flush()
+    # Timeline marker for outbound (skip pure internal notes — they have their own event below)
+    if not body.is_note:
+        from app.services.timeline_service import log_message_event
+
+        await log_message_event(
+            db,
+            workspace_id=workspace_id,
+            conversation_id=conversation.id,
+            direction="outbound",
+            message_id=msg.id,
+            actor_id=agent_id,
+            actor_type="agent",
+        )
     if body.is_note:
         db.add(ConversationEvent(
             workspace_id=workspace_id,
@@ -412,10 +474,12 @@ async def send_agent_message(
             payload={"message_id": str(msg.id)},
         ))
 
+        from app.models.catalog import MentionInbox
         from app.services.mention_service import resolve_mentions
         from app.websocket.manager import manager
 
         mentioned = await resolve_mentions(db, workspace_id, body.content)
+        snippet = (body.content or "")[:240]
         for user in mentioned:
             if user.id == agent_id:
                 continue
@@ -431,6 +495,14 @@ async def send_agent_message(
                     "mentioned_user_name": user.name,
                 },
             ))
+            db.add(MentionInbox(
+                workspace_id=workspace_id,
+                user_id=user.id,
+                conversation_id=conversation.id,
+                message_id=msg.id,
+                mentioned_by=agent_id,
+                snippet=snippet,
+            ))
             await manager.broadcast(
                 str(workspace_id),
                 {
@@ -438,6 +510,7 @@ async def send_agent_message(
                     "conversation_id": str(conversation.id),
                     "message_id": str(msg.id),
                     "mentioned_user_id": str(user.id),
+                    "snippet": snippet,
                 },
             )
         await db.flush()

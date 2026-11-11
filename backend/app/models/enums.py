@@ -3,8 +3,11 @@ import enum
 
 class UserStatus(str, enum.Enum):
     online = "online"
+    away = "away"
     offline = "offline"
     busy = "busy"
+    in_call = "in_call"
+    on_break = "on_break"
     invisible = "invisible"
 
 
@@ -112,8 +115,25 @@ class ConvEventType(str, enum.Enum):
     mention = "mention"
     participant_added = "participant_added"
     participant_removed = "participant_removed"
+    sla_at_risk = "sla_at_risk"
+    sla_violated = "sla_violated"
+    sla_escalated = "sla_escalated"
     bot_handed_off = "bot_handed_off"
     bot_took_over = "bot_took_over"
+    message_inbound = "message_inbound"
+    message_outbound = "message_outbound"
+    new_protocol_created = "new_protocol_created"
+    auto_resolved = "auto_resolved"
+    auto_reopened = "auto_reopened"
+    template_sent = "template_sent"
+
+
+class ReopenMode(str, enum.Enum):
+    """How to handle an inbound message after a conversation is resolved."""
+
+    window = "window"  # reopen if within reopen_window_hours; else create new
+    always_reopen = "always_reopen"  # Chatwoot-style: always reopen last conversation
+    always_new = "always_new"  # Opa-style: every resolution starts a new protocol
 
 
 class WebhookEventStatus(str, enum.Enum):
@@ -122,11 +142,45 @@ class WebhookEventStatus(str, enum.Enum):
     processed = "processed"
     failed = "failed"
     ignored = "ignored"
+    dead_letter = "dead_letter"
+
+
+class CannedVisibility(str, enum.Enum):
+    workspace = "workspace"
+    sector = "sector"
+    user = "user"
+
+
+class MacroActionType(str, enum.Enum):
+    send_message = "send_message"
+    send_canned = "send_canned"
+    apply_label = "apply_label"
+    remove_label = "remove_label"
+    transfer = "transfer"
+    assign = "assign"
+    add_note = "add_note"
+    set_status = "set_status"
+    set_priority = "set_priority"
+    add_participant = "add_participant"
+
+
+class ViewVisibility(str, enum.Enum):
+    personal = "personal"
+    sector = "sector"
+    workspace = "workspace"
+
+
+class CircuitState(str, enum.Enum):
+    closed = "closed"      # normal operation
+    open = "open"          # too many errors, traffic rejected
+    half_open = "half_open"  # probing — next try decides
 
 
 class SlaEventType(str, enum.Enum):
     first_response = "first_response"
+    next_response = "next_response"
     resolution = "resolution"
+    reopen_response = "reopen_response"
 
 
 class FlowTriggerType(str, enum.Enum):

@@ -129,6 +129,39 @@ export const contactsApi = {
     api.patch(`/api/v1/workspaces/${wsId}/contacts/${contactId}`, data),
   delete: (wsId: string, contactId: string) =>
     api.delete(`/api/v1/workspaces/${wsId}/contacts/${contactId}`),
+  timeline: (
+    wsId: string,
+    contactId: string,
+    params?: {
+      channel_account_id?: string;
+      since?: string;
+      until?: string;
+      status?: string[];
+      active_conversation_id?: string;
+      limit_per_conversation?: number;
+    },
+  ) => api.get(`/api/v1/workspaces/${wsId}/contacts/${contactId}/timeline`, { params }),
+};
+
+// ─── Conversation reopen / new-protocol policies ─────────────────────────────
+export const conversationPoliciesApi = {
+  list: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/conversation-policies`),
+  effective: (wsId: string, sectorId?: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/conversation-policies/effective`, {
+      params: sectorId ? { sector_id: sectorId } : undefined,
+    }),
+  upsert: (
+    wsId: string,
+    data: {
+      sector_id?: string | null;
+      reopen_mode: "window" | "always_reopen" | "always_new";
+      reopen_window_hours: number;
+      inherit_assignee_on_new: boolean;
+    },
+  ) => api.put(`/api/v1/workspaces/${wsId}/conversation-policies`, data),
+  delete: (wsId: string, policyId: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/conversation-policies/${policyId}`),
 };
 
 // ─── Conversations ────────────────────────────────────────────────────────────
@@ -139,8 +172,11 @@ export const conversationsApi = {
     api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}`),
   update: (wsId: string, convId: string, data: Record<string, unknown>) =>
     api.patch(`/api/v1/workspaces/${wsId}/conversations/${convId}`, data),
-  transfer: (wsId: string, convId: string, data: { assignee_id?: string; sector_id?: string; note?: string }) =>
-    api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/transfer`, data),
+  transfer: (
+    wsId: string,
+    convId: string,
+    data: { assignee_id?: string; sector_id?: string; note?: string; transfer_reason_id?: string },
+  ) => api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/transfer`, data),
   events: (wsId: string, convId: string) =>
     api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/events`),
   participants: (wsId: string, convId: string) =>
@@ -153,10 +189,16 @@ export const conversationsApi = {
     api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/label`, data),
   bulkTransfer: (
     wsId: string,
-    data: { conversation_ids: string[]; assignee_id?: string; sector_id?: string; note?: string },
+    data: { conversation_ids: string[]; assignee_id?: string; sector_id?: string; note?: string; transfer_reason_id?: string },
   ) => api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/transfer`, data),
-  bulkStatus: (wsId: string, data: { conversation_ids: string[]; status: string }) =>
-    api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/status`, data),
+  bulkStatus: (
+    wsId: string,
+    data: { conversation_ids: string[]; status: string; resolve_note?: string; service_reason_id?: string },
+  ) => api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/status`, data),
+  bulkAssign: (wsId: string, data: { conversation_ids: string[]; assignee_id: string }) =>
+    api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/assign`, data),
+  bulkAddParticipant: (wsId: string, data: { conversation_ids: string[]; user_id: string }) =>
+    api.post(`/api/v1/workspaces/${wsId}/conversations/bulk/add-participant`, data),
 };
 
 // ─── Messages ─────────────────────────────────────────────────────────────────
@@ -172,9 +214,9 @@ export const messagesApi = {
 // ─── Labels ───────────────────────────────────────────────────────────────────
 export const labelsApi = {
   list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/labels`),
-  create: (wsId: string, name: string, color: string) =>
-    api.post(`/api/v1/workspaces/${wsId}/labels`, { name, color }),
-  update: (wsId: string, labelId: string, data: { name?: string; color?: string }) =>
+  create: (wsId: string, data: { name: string; color: string; category_id?: string | null; description?: string | null }) =>
+    api.post(`/api/v1/workspaces/${wsId}/labels`, data),
+  update: (wsId: string, labelId: string, data: Record<string, unknown>) =>
     api.patch(`/api/v1/workspaces/${wsId}/labels/${labelId}`, data),
   delete: (wsId: string, labelId: string) =>
     api.delete(`/api/v1/workspaces/${wsId}/labels/${labelId}`),
@@ -182,11 +224,21 @@ export const labelsApi = {
     api.post(`/api/v1/workspaces/${wsId}/labels/${labelId}/assign`, { conversation_id: conversationId }),
   unassign: (wsId: string, labelId: string, conversationId: string) =>
     api.delete(`/api/v1/workspaces/${wsId}/labels/${labelId}/assign/${conversationId}`),
+  // categories
+  listCategories: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/labels/categories`),
+  createCategory: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/labels/categories`, data),
+  updateCategory: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/labels/categories/${id}`, data),
+  deleteCategory: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/labels/categories/${id}`),
 };
 
 // ─── Canned responses ─────────────────────────────────────────────────────────
 export const cannedResponsesApi = {
-  list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/canned-responses`),
+  list: (wsId: string, params?: { category_id?: string; scope?: "all" | "workspace" | "sector" | "personal"; active?: boolean }) =>
+    api.get(`/api/v1/workspaces/${wsId}/canned-responses`, { params }),
   create: (wsId: string, data: Record<string, unknown>) =>
     api.post(`/api/v1/workspaces/${wsId}/canned-responses`, data),
   update: (wsId: string, responseId: string, data: Record<string, unknown>) =>
@@ -195,6 +247,124 @@ export const cannedResponsesApi = {
     api.delete(`/api/v1/workspaces/${wsId}/canned-responses/${responseId}`),
   render: (wsId: string, responseId: string, data: { conversation_id?: string }) =>
     api.post(`/api/v1/workspaces/${wsId}/canned-responses/${responseId}/render`, data),
+  // categories
+  listCategories: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/canned-responses/categories`),
+  createCategory: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/canned-responses/categories`, data),
+  updateCategory: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/canned-responses/categories/${id}`, data),
+  deleteCategory: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/canned-responses/categories/${id}`),
+};
+
+// ─── Macros ───────────────────────────────────────────────────────────────────
+export const macrosApi = {
+  list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/macros`),
+  get: (wsId: string, id: string) => api.get(`/api/v1/workspaces/${wsId}/macros/${id}`),
+  create: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/macros`, data),
+  update: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/macros/${id}`, data),
+  delete: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/macros/${id}`),
+  run: (wsId: string, id: string, conversationId: string) =>
+    api.post(`/api/v1/workspaces/${wsId}/macros/${id}/run`, { conversation_id: conversationId }),
+};
+
+// ─── Catalog: reasons, snooze, views, mentions ───────────────────────────────
+export const transferReasonsApi = {
+  list: (wsId: string, params?: { active?: boolean }) =>
+    api.get(`/api/v1/workspaces/${wsId}/transfer-reasons`, { params }),
+  create: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/transfer-reasons`, data),
+  update: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/transfer-reasons/${id}`, data),
+  delete: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/transfer-reasons/${id}`),
+};
+
+export const serviceReasonsApi = {
+  list: (wsId: string, params?: { active?: boolean }) =>
+    api.get(`/api/v1/workspaces/${wsId}/service-reasons`, { params }),
+  create: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/service-reasons`, data),
+  update: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/service-reasons/${id}`, data),
+  delete: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/service-reasons/${id}`),
+};
+
+export const snoozeApi = {
+  get: (wsId: string, convId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/snooze`),
+  set: (wsId: string, convId: string, until: string, reason?: string) =>
+    api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/snooze`, { until, reason }),
+  clear: (wsId: string, convId: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/conversations/${convId}/snooze`),
+};
+
+export const viewsApi = {
+  list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/views`),
+  create: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/views`, data),
+  update: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/views/${id}`, data),
+  delete: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/views/${id}`),
+};
+
+export const mentionsApi = {
+  list: (wsId: string, params?: { unread?: boolean; page?: number; page_size?: number }) =>
+    api.get(`/api/v1/workspaces/${wsId}/mentions`, { params }),
+  markRead: (wsId: string, mentionIds?: string[]) =>
+    api.post(`/api/v1/workspaces/${wsId}/mentions/read`, { mention_ids: mentionIds ?? null }),
+};
+
+// ─── Webhook events (admin) ──────────────────────────────────────────────────
+export const webhookEventsApi = {
+  list: (
+    wsId: string,
+    params?: { status?: string; provider?: string; channel_account_id?: string; page?: number; page_size?: number },
+  ) => api.get(`/api/v1/workspaces/${wsId}/webhook-events`, { params }),
+  stats: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/webhook-events/stats`),
+  get: (wsId: string, id: string) => api.get(`/api/v1/workspaces/${wsId}/webhook-events/${id}`),
+  retry: (wsId: string, id: string) =>
+    api.post(`/api/v1/workspaces/${wsId}/webhook-events/${id}/retry`),
+};
+
+// ─── Webhook ops (Tier 2) ────────────────────────────────────────────────────
+export const webhookOpsApi = {
+  // IP allowlist
+  listIpAllowlist: (wsId: string, provider?: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/webhook-ops/ip-allowlist`, { params: { provider } }),
+  addIpAllowlist: (wsId: string, data: { provider: string; cidr: string; description?: string | null }) =>
+    api.post(`/api/v1/workspaces/${wsId}/webhook-ops/ip-allowlist`, data),
+  deleteIpAllowlist: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/webhook-ops/ip-allowlist/${id}`),
+  // Circuits
+  listCircuits: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/webhook-ops/circuits`),
+  resetCircuit: (wsId: string, channelAccountId: string) =>
+    api.post(`/api/v1/workspaces/${wsId}/webhook-ops/circuits/${channelAccountId}/reset`),
+  // Secret rotation
+  rotateCredential: (
+    wsId: string,
+    channelAccountId: string,
+    data: { credential_type: string; payload: Record<string, unknown>; grace_hours?: number },
+  ) =>
+    api.post(`/api/v1/workspaces/${wsId}/webhook-ops/channels/${channelAccountId}/rotate-credential`, data),
+  finalizeRotation: (wsId: string, channelAccountId: string, credentialType: string) =>
+    api.post(
+      `/api/v1/workspaces/${wsId}/webhook-ops/channels/${channelAccountId}/finalize-rotation`,
+      null,
+      { params: { credential_type: credentialType } },
+    ),
+  // Attempts + latency
+  listAttempts: (wsId: string, eventId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/webhook-ops/events/${eventId}/attempts`),
+  latency: (wsId: string, windowMinutes = 60) =>
+    api.get(`/api/v1/workspaces/${wsId}/webhook-ops/latency`, { params: { window_minutes: windowMinutes } }),
 };
 
 // ─── Flows ────────────────────────────────────────────────────────────────────
@@ -225,6 +395,112 @@ export const slaApi = {
   listCapacity: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/sla/capacity`),
   setCapacity: (wsId: string, data: Record<string, unknown>) =>
     api.put(`/api/v1/workspaces/${wsId}/sla/capacity`, data),
+  listPauseReasons: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/sla/pause-reasons`),
+  createPauseReason: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/sla/pause-reasons`, data),
+  listAgentStatus: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/sla/agent-status`),
+  setAgentStatus: (wsId: string, userId: string, data: Record<string, unknown>) =>
+    api.put(`/api/v1/workspaces/${wsId}/sla/agent-status/${userId}`, data),
+  listBusinessHours: (wsId: string, params?: { sector_id?: string }) =>
+    api.get(`/api/v1/workspaces/${wsId}/sla/business-hours`, { params }),
+  createBusinessHours: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/sla/business-hours`, data),
+  deleteBusinessHours: (wsId: string, hoursId: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/sla/business-hours/${hoursId}`),
+  listRoutingRules: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/sla/routing-rules`),
+  upsertRoutingRule: (wsId: string, data: Record<string, unknown>) =>
+    api.put(`/api/v1/workspaces/${wsId}/sla/routing-rules`, data),
+  assignNext: (wsId: string, data: { conversation_id: string; sector_id?: string | null }) =>
+    api.post(`/api/v1/workspaces/${wsId}/sla/assign-next`, data),
+  evaluate: (wsId: string) => api.post(`/api/v1/workspaces/${wsId}/sla/evaluate`),
+  supervisorOverview: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/sla/supervisor/overview`),
+  // pause reasons CRUD (extended)
+  updatePauseReason: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/sla/pause-reasons/${id}`, data),
+  deletePauseReason: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/sla/pause-reasons/${id}`),
+  // auto-resolve rules
+  listAutoResolveRules: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/sla/auto-resolve-rules`),
+  createAutoResolveRule: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/sla/auto-resolve-rules`, data),
+  updateAutoResolveRule: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/sla/auto-resolve-rules/${id}`, data),
+  deleteAutoResolveRule: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/sla/auto-resolve-rules/${id}`),
+  // business hours grid (bulk replace)
+  replaceBusinessHours: (
+    wsId: string,
+    rows: Array<Record<string, unknown>>,
+    sectorId?: string | null,
+  ) =>
+    api.put(`/api/v1/workspaces/${wsId}/sla/business-hours`, rows, {
+      params: sectorId ? { sector_id: sectorId } : undefined,
+    }),
+  // escalation chain
+  listEscalations: (wsId: string, policyId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/sla/policies/${policyId}/escalations`),
+  replaceEscalations: (wsId: string, policyId: string, rules: Array<Record<string, unknown>>) =>
+    api.put(`/api/v1/workspaces/${wsId}/sla/policies/${policyId}/escalations`, rules),
+};
+
+// ─── Stage 9 extras: holidays, locks, idle, notifications, outbound, csat, heatmap ─
+export const stage9Api = {
+  // business holidays
+  listHolidays: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/business-holidays`),
+  createHoliday: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/business-holidays`, data),
+  deleteHoliday: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/business-holidays/${id}`),
+  // sla override on conversation
+  setSlaOverride: (wsId: string, convId: string, policyId: string | null) =>
+    api.put(`/api/v1/workspaces/${wsId}/conversations/${convId}/sla-override`, {
+      sla_policy_override_id: policyId,
+    }),
+  // conversation lock
+  getLock: (wsId: string, convId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/lock`),
+  acquireLock: (wsId: string, convId: string, ttlSeconds = 90) =>
+    api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/lock`, {
+      ttl_seconds: ttlSeconds,
+    }),
+  releaseLock: (wsId: string, convId: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/conversations/${convId}/lock`),
+  // idle rule
+  getIdleRule: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/idle-rule`),
+  upsertIdleRule: (wsId: string, data: Record<string, unknown>) =>
+    api.put(`/api/v1/workspaces/${wsId}/idle-rule`, data),
+  // notifications
+  listNotificationChannels: (wsId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/notification-channels`),
+  createNotificationChannel: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/notification-channels`, data),
+  updateNotificationChannel: (wsId: string, id: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${wsId}/notification-channels/${id}`, data),
+  deleteNotificationChannel: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/notification-channels/${id}`),
+  // per-user notification inbox
+  listNotifications: (wsId: string, params?: { unread?: boolean; page?: number }) =>
+    api.get(`/api/v1/workspaces/${wsId}/notifications`, { params }),
+  markNotificationsRead: (wsId: string, ids?: string[]) =>
+    api.post(`/api/v1/workspaces/${wsId}/notifications/read`, { ids: ids ?? null }),
+  // outbound API webhooks
+  listApiWebhooks: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/api-webhooks`),
+  createApiWebhook: (wsId: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${wsId}/api-webhooks`, data),
+  deleteApiWebhook: (wsId: string, id: string) =>
+    api.delete(`/api/v1/workspaces/${wsId}/api-webhooks/${id}`),
+  listApiWebhookDeliveries: (wsId: string, subId: string, limit = 50) =>
+    api.get(`/api/v1/workspaces/${wsId}/api-webhooks/${subId}/deliveries`, {
+      params: { limit },
+    }),
+  // CSAT
+  listCsat: (wsId: string, params?: { only_responded?: boolean; page?: number }) =>
+    api.get(`/api/v1/workspaces/${wsId}/csat`, { params }),
+  // heatmap
+  heatmap: (wsId: string, days = 7) =>
+    api.get(`/api/v1/workspaces/${wsId}/supervisor/heatmap`, { params: { days } }),
 };
 
 // ─── Media ────────────────────────────────────────────────────────────────────

@@ -2,6 +2,36 @@
 
 This folder contains helper scripts for ClickUp import, status checking, and task updates.
 
+## Delivery-first roadmap (November 2026)
+
+The active roadmap is `MVP 00` through `MVP 06`. Legacy CRM tasks were first
+preserved, then the user requested their deletion with an external backup.
+The legacy importer and close-done helper describe the previous roadmap; do not
+use them to recreate deleted legacy work without a new explicit request.
+
+Preview the delivery backlog plan:
+
+```powershell
+backend/.venv/Scripts/python.exe scripts/clickup_rework_delivery.py
+```
+
+Apply the plan (renames legacy lists and creates missing lists/tasks; never closes tasks):
+
+```powershell
+backend/.venv/Scripts/python.exe scripts/clickup_rework_delivery.py --apply
+```
+
+The script uses the CRM2 folder `901318283724` explicitly and credentials from
+`scripts/.env`. Plans and results are under `docs/CLICKUP_*2026-11-11.json`.
+Task dependencies are documented by stable codes in descriptions; native
+ClickUp dependency links are not created. Re-running preserves existing tasks
+matched by code and does not overwrite their subsequent progress.
+
+The one-time deletion record is `docs/CLICKUP_LEGACY_DELETION_2026-11-11.json`.
+The applied date plan is `docs/CLICKUP_SCHEDULE_2026-11-11.json`; its script
+`clickup_schedule_delivery.py` updates dates immediately when executed, so review
+its fixed start date/ranges before using it again.
+
 ## Setup
 
 Create a local env file from `scripts/.env.example`:

@@ -46,6 +46,7 @@ export default function InboxPage() {
   // WebSocket — connect once per workspace
   useEffect(() => {
     if (!currentWorkspace || !accessToken) return;
+    const pendingRefreshes = pendingRefreshesRef.current;
     const socket = new WorkspaceSocket(currentWorkspace.id, accessToken);
     socket.connect();
 
@@ -56,12 +57,12 @@ export default function InboxPage() {
     };
 
     const schedulePendingRefresh = (conversationId: string, messageId: string, attempt = 1): void => {
-      if (attempt > 5 || pendingRefreshesRef.current.has(messageId)) {
+      if (attempt > 5 || pendingRefreshes.has(messageId)) {
         return;
       }
 
       const timeoutId = window.setTimeout(async () => {
-        pendingRefreshesRef.current.delete(messageId);
+        pendingRefreshes.delete(messageId);
         try {
           const refreshed = await fetchConversationMessage(conversationId, messageId);
           if (!refreshed) {
@@ -76,7 +77,7 @@ export default function InboxPage() {
         }
       }, attempt * 1500);
 
-      pendingRefreshesRef.current.set(messageId, timeoutId);
+      pendingRefreshes.set(messageId, timeoutId);
     };
 
     const unsub = socket.on(async (event) => {
@@ -110,10 +111,10 @@ export default function InboxPage() {
     });
 
     return () => {
-      for (const timeoutId of pendingRefreshesRef.current.values()) {
+      for (const timeoutId of pendingRefreshes.values()) {
         window.clearTimeout(timeoutId);
       }
-      pendingRefreshesRef.current.clear();
+      pendingRefreshes.clear();
       unsub();
       socket.disconnect();
     };
@@ -151,7 +152,12 @@ export default function InboxPage() {
         )}
       </div>
       {activeConversation && (
-        <ConversationSidePanel workspaceId={currentWorkspace.id} conversationId={activeConversation.id} />
+        <ConversationSidePanel
+          workspaceId={currentWorkspace.id}
+          conversationId={activeConversation.id}
+          contactId={activeConversation.contactId}
+          contactName={activeConversation.contactName}
+        />
       )}
     </div>
   );

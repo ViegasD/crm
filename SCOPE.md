@@ -1,5 +1,7 @@
 # CRM — Escopo do Projeto
 
+> **Diretriz atual - 09/11/2026, consolidada em 11/11:** o MVP prioriza gestao de entregas de marketing e e-commerce. Comercial/omnichannel ficam em segundo plano, salvo integracoes necessarias ao fluxo validado. Este documento abaixo preserva o roadmap historico de CRM e nao representa sozinho o compromisso atual. Leia `docs/HANDOFF_COMPLETO.md` e `docs/REALINHAMENTO_2026-11-11.md`; o detalhamento funcional ainda depende das decisoes D00 no ClickUp. A trilha ativa e `MVP 00` a `MVP 06`. O usuario solicitou excluir as tarefas legadas, com backup externo antes da exclusao. Cronograma provisorio: 16/11 a 14/12/2026.
+
 > Documento de referência para desenvolvimento do CRM multicanal com IA.
 > Baseado na arquitetura do projeto `meu-agente` (Next.js + Supabase + Vercel AI SDK).
 > Stack atual: Next.js (frontend) + FastAPI (backend) + PostgreSQL + LiteLLM.

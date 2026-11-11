@@ -3,7 +3,28 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import auth, canned_responses, channel_accounts, contacts, conversations, flows, labels, media, messages, sectors, sla, users, workspaces
+from app.api.v1 import (
+    auth,
+    canned_responses,
+    catalog,
+    channel_accounts,
+    contacts,
+    conversation_policies,
+    conversations,
+    flows,
+    labels,
+    macros,
+    media,
+    messages,
+    sectors,
+    sla,
+    users,
+    public,
+    stage9_extras,
+    webhook_events,
+    webhook_ops,
+    workspaces,
+)
 from app.core.config import settings
 from app.core.redis import close_redis, get_redis
 from app.webhooks.whatsapp import evolution as evolution_webhook
@@ -43,9 +64,16 @@ app.include_router(sectors.router, prefix="/api/v1")
 app.include_router(channel_accounts.router, prefix="/api/v1")
 app.include_router(contacts.router, prefix="/api/v1")
 app.include_router(conversations.router, prefix="/api/v1")
+app.include_router(conversation_policies.router, prefix="/api/v1")
 app.include_router(messages.router, prefix="/api/v1")
 app.include_router(labels.router, prefix="/api/v1")
 app.include_router(canned_responses.router, prefix="/api/v1")
+app.include_router(macros.router, prefix="/api/v1")
+app.include_router(catalog.router, prefix="/api/v1")
+app.include_router(webhook_events.router, prefix="/api/v1")
+app.include_router(webhook_ops.router, prefix="/api/v1")
+app.include_router(stage9_extras.router, prefix="/api/v1")
+app.include_router(public.router, prefix="/api/v1")
 app.include_router(flows.router, prefix="/api/v1")
 app.include_router(sla.router, prefix="/api/v1")
 
