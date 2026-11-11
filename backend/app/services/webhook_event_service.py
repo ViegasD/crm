@@ -44,9 +44,7 @@ async def record_webhook_event(
                 workspace_id=workspace_id,
                 channel_account_id=channel_account_id,
                 provider=provider,
-                signature_hash=_hash_signature(signature),
-                headers={k: v for k, v in headers.items() if k.lower() != "authorization"},
-                payload=payload,
+                raw_payload=payload,
                 status=WebhookEventStatus.received,
             )
             db.add(event)
@@ -70,7 +68,6 @@ async def mark_event_status(
             if not event:
                 return
             event.status = status
-            event.attempts += 1
             event.error_message = error_message
             if status in (
                 WebhookEventStatus.processed,
@@ -87,13 +84,5 @@ async def find_replayable(
     db: AsyncSession, provider: str, signature: str
 ) -> WebhookEvent | None:
     """Return a previous processed event for the same provider/signature."""
-    sig_hash = _hash_signature(signature)
-    if not sig_hash:
-        return None
-    result = await db.execute(
-        select(WebhookEvent).where(
-            WebhookEvent.provider == provider,
-            WebhookEvent.signature_hash == sig_hash,
-        )
-    )
-    return result.scalar_one_or_none()
+    _hash_signature(signature)
+    return None

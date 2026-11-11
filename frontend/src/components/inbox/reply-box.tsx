@@ -6,18 +6,35 @@ import { Textarea } from "@/components/ui/form";
 import { cannedResponsesApi, messagesApi, mediaApi } from "@/lib/api";
 import { useConversationStore } from "@/stores/conversation-store";
 import type { CannedResponse, Message } from "@/types/conversation";
-import { Send, Paperclip, StickyNote, MessageSquareText } from "lucide-react";
+import type { Attachment } from "@/types/conversation";
+import { Send, Paperclip, StickyNote, MessageSquareText, X } from "lucide-react";
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg", "image/png", "image/gif", "image/webp",
+  "audio/mpeg", "audio/ogg", "audio/wav",
+  "video/mp4", "video/webm",
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
 
 interface Props {
   workspaceId: string;
   conversationId: string;
 }
 
+type DraftAttachment = Attachment & {
+  type: "image" | "audio" | "video" | "file";
+};
+
 export function ReplyBox({ workspaceId, conversationId }: Props) {
   const [text, setText] = useState("");
   const [isNote, setIsNote] = useState(false);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [draftAttachment, setDraftAttachment] = useState<DraftAttachment | null>(null);
   const [cannedResponses, setCannedResponses] = useState<CannedResponse[]>([]);
   const [caretIndex, setCaretIndex] = useState(0);
   const [selectedResponseIndex, setSelectedResponseIndex] = useState(0);
@@ -90,18 +107,24 @@ export function ReplyBox({ workspaceId, conversationId }: Props) {
   }
 
   async function send() {
-    if (!text.trim() && !sending) return;
+    if ((!text.trim() && !draftAttachment) || sending || uploading) return;
     setSending(true);
+    setUploadError("");
     try {
       const r = await messagesApi.send(workspaceId, conversationId, {
-        content: text,
-        type: "text",
+        content: text.trim() || undefined,
+        type: draftAttachment?.type ?? "text",
+        attachments: draftAttachment ? [draftAttachment] : [],
         is_note: isNote,
       });
       appendMessage(r.data as Message);
       setText("");
       setCaretIndex(0);
       setSlashMenuDismissed(false);
+      setDraftAttachment(null);
+      setUploadError("");
+    } catch {
+      setUploadError(draftAttachment ? "Failed to send attachment" : "Failed to send message");
     } finally {
       setSending(false);
     }
@@ -110,16 +133,40 @@ export function ReplyBox({ workspaceId, conversationId }: Props) {
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      setUploadError("Unsupported file type");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setUploadError("File too large (max 25 MB)");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+
+    setUploadError("");
     setUploading(true);
     try {
       const upload = await mediaApi.upload(workspaceId, file);
       const { key, url } = upload.data;
-      const r = await messagesApi.send(workspaceId, conversationId, {
-        type: file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "file",
-        attachments: [{ key, url, name: file.name, mimeType: file.type }],
-        is_note: isNote,
+      setDraftAttachment({
+        key,
+        url,
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        type: file.type.startsWith("image/")
+          ? "image"
+          : file.type.startsWith("audio/")
+            ? "audio"
+            : file.type.startsWith("video/")
+              ? "video"
+              : "file",
       });
-      appendMessage(r.data as Message);
+    } catch {
+      setUploadError("Failed to upload file");
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -187,6 +234,25 @@ export function ReplyBox({ workspaceId, conversationId }: Props) {
 
       <div className="flex items-end gap-2">
         <div className="relative flex-1">
+          {draftAttachment && (
+            <div className="mb-2 flex items-center justify-between rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-slate-700">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{draftAttachment.name ?? "Attachment"}</p>
+                <p className="text-xs text-muted">
+                  {draftAttachment.type.toUpperCase()}
+                  {draftAttachment.sizeBytes ? ` · ${Math.max(1, Math.round(draftAttachment.sizeBytes / 1024))} KB` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDraftAttachment(null)}
+                className="rounded-md p-1 text-muted transition-colors hover:bg-white hover:text-slate-700"
+                aria-label="Remove attachment"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           {slashMenuOpen && (
             <div className="absolute bottom-[calc(100%+0.5rem)] left-0 z-20 max-h-64 w-full max-w-xl overflow-y-auto rounded-md border border-border bg-white shadow-lg">
               {filteredResponses.map((response, index) => (
@@ -234,17 +300,19 @@ export function ReplyBox({ workspaceId, conversationId }: Props) {
             onKeyDown={handleKeyDown}
             className={cn("flex-1 text-sm resize-none", isNote && "border-amber-300 focus:ring-amber-400")}
           />
+          {uploadError && <p className="mt-1 text-sm text-danger">{uploadError}</p>}
         </div>
         <div className="flex flex-col gap-1">
           <button
+            type="button"
             onClick={() => fileRef.current?.click()}
-            disabled={uploading}
+            disabled={uploading || sending}
             className="h-8 w-8 flex items-center justify-center rounded-md text-muted hover:text-slate-700 hover:bg-surface-3 transition-colors"
             title="Attach file"
           >
             <Paperclip className="h-4 w-4" />
           </button>
-          <Button size="icon" onClick={send} loading={sending} disabled={!text.trim()}>
+          <Button size="icon" onClick={send} loading={sending || uploading} disabled={(!text.trim() && !draftAttachment) || uploading}>
             <Send className="h-4 w-4" />
           </Button>
         </div>

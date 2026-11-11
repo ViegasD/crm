@@ -45,6 +45,7 @@ frontend/.env.local
 frontend/.env.production
 backend/.env
 backend/.env.local
+scripts/.env
 
 # Docker volumes / data
 postgres_data/

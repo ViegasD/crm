@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,9 @@ export function ConversationHeader({ workspaceId, conversation }: Props) {
   return (
     <div className="flex items-center justify-between border-b border-border bg-white px-4 py-2.5 shrink-0">
       <div className="flex items-center gap-2">
-        <span className="font-semibold text-slate-900">{displayName}</span>
+        <Link href={`/contacts/${conversation.contactId}`} className="font-semibold text-slate-900 hover:text-primary">
+          {displayName}
+        </Link>
         <Badge status={conversation.status}>{conversation.status}</Badge>
         {conversation.slaStatus && conversation.slaStatus !== "ok" && (
           <Badge status={conversation.slaStatus}>SLA {conversation.slaStatus}</Badge>

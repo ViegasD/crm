@@ -3,16 +3,25 @@
 # ClickUp does not support nested folders — lists are created directly inside the CRM2 folder.
 #
 # Usage: .\scripts\clickup_import.ps1 -ApiToken "pk_xxx" -FolderId "901318283724"
+#    or set CLICKUP_API_TOKEN / CLICKUP_FOLDER_ID in scripts/.env
 #
 # How to find your Folder ID from the URL:
 #   https://app.clickup.com/{teamId}/v/f/{FolderId}
 
 param(
-    [Parameter(Mandatory)][string]$ApiToken,
-    [Parameter(Mandatory)][string]$FolderId
+    [string]$ApiToken,
+    [string]$FolderId
 )
 
-$headers = @{ "Authorization" = $ApiToken; "Content-Type" = "application/json" }
+. (Join-Path $PSScriptRoot "clickup_common.ps1")
+
+$config = Resolve-ClickUpConfig -ApiToken $ApiToken -FolderId $FolderId
+$headers = $config.Headers
+$FolderId = $config.FolderId
+
+if (-not $FolderId) {
+    throw "ClickUp folder id not provided. Set CLICKUP_FOLDER_ID in scripts/.env or pass -FolderId."
+}
 
 function New-List($folderId, $name) {
     $b = @{ name = $name } | ConvertTo-Json

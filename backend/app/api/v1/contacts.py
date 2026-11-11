@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.dependencies import require_workspace_member
@@ -12,6 +13,17 @@ from app.models.workspace import User
 from app.schemas.contact import ContactCreate, ContactOut, ContactUpdate
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/contacts", tags=["contacts"])
+
+
+def _contact_query(workspace_id: UUID):
+    return (
+        select(Contact)
+        .where(Contact.workspace_id == workspace_id)
+        .options(
+            selectinload(Contact.phones),
+            selectinload(Contact.emails),
+        )
+    )
 
 
 @router.post("", response_model=ContactOut, status_code=201)
@@ -35,7 +47,9 @@ async def create_contact(
         db.add(ContactPhone(contact_id=contact.id, workspace_id=workspace_id, **p.model_dump()))
     for e in body.emails:
         db.add(ContactEmail(contact_id=contact.id, workspace_id=workspace_id, **e.model_dump()))
-    return contact
+    await db.flush()
+    result = await db.execute(_contact_query(workspace_id).where(Contact.id == contact.id))
+    return result.scalar_one()
 
 
 @router.get("", response_model=dict)
@@ -47,7 +61,7 @@ async def list_contacts(
     page: int = Query(1, ge=1),
     page_size: int = Query(30, ge=1, le=100),
 ):
-    q = select(Contact).where(Contact.workspace_id == workspace_id)
+    q = _contact_query(workspace_id)
     if search:
         q = q.where(Contact.name.ilike(f"%{search}%"))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
@@ -68,8 +82,9 @@ async def get_contact(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    contact = await db.get(Contact, contact_id)
-    if not contact or contact.workspace_id != workspace_id:
+    result = await db.execute(_contact_query(workspace_id).where(Contact.id == contact_id))
+    contact = result.scalar_one_or_none()
+    if not contact:
         raise HTTPException(status_code=404, detail="Contact not found")
     return contact
 
@@ -82,11 +97,13 @@ async def update_contact(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    contact = await db.get(Contact, contact_id)
-    if not contact or contact.workspace_id != workspace_id:
+    result = await db.execute(_contact_query(workspace_id).where(Contact.id == contact_id))
+    contact = result.scalar_one_or_none()
+    if not contact:
         raise HTTPException(status_code=404, detail="Contact not found")
     for field, val in body.model_dump(exclude_none=True).items():
         setattr(contact, field, val)
+    await db.flush()
     return contact
 
 

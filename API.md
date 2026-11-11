@@ -1,6 +1,6 @@
 # API Endpoint Map
 
-Base URL: `http://localhost:8000`  
+Base URL: `http://localhost:8001`  
 All REST routes are prefixed with `/api/v1`.  
 All routes marked 🔒 require `Authorization: Bearer <access_token>`.
 

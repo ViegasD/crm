@@ -39,6 +39,8 @@ async def seed() -> None:
     async with AsyncSessionLocal() as db:  # type: AsyncSession
         from sqlalchemy import select
 
+        workspace = await db.scalar(select(Workspace).where(Workspace.slug == "default"))
+
         # Idempotent: skip if user already exists
         existing = await db.scalar(select(User).where(User.email == "admin@crm.dev"))
         if existing:
@@ -54,9 +56,10 @@ async def seed() -> None:
         db.add(user)
         await db.flush()
 
-        workspace = Workspace(name="Default Workspace", slug="default", plan="free")
-        db.add(workspace)
-        await db.flush()
+        if workspace is None:
+            workspace = Workspace(name="Default Workspace", slug="default", plan="free")
+            db.add(workspace)
+            await db.flush()
 
         membership = UserWorkspaceMembership(
             user_id=user.id,

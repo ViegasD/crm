@@ -109,13 +109,14 @@ function CreateChannelModal({ open, onClose, workspaceId, onCreated }: {
   const [metaPhoneId, setMetaPhoneId] = useState("");
   const [metaWabaId, setMetaWabaId] = useState("");
 
+  const isEvolution = provider === "evolution_baileys" || provider === "evolution_cloud";
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!workspaceId) { setError("Workspace not loaded yet, please wait"); return; }
     if (!name) { setError("Name required"); return; }
     setLoading(true);
     try {
-      const isEvolution = provider === "evolution_baileys" || provider === "evolution_cloud";
       const r = await channelsApi.create(workspaceId, {
         display_name: name,
         channel_type: channelType,

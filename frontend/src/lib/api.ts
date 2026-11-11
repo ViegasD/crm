@@ -1,4 +1,5 @@
 import axios, { type AxiosError } from "axios";
+import { clearAuthState, syncAuthTokens } from "@/stores/auth-store";
 
 function toCamelCase(key: string) {
   return key.replace(/_([a-z0-9])/g, (_, char: string) => char.toUpperCase());
@@ -22,7 +23,7 @@ function camelizeKeys<T>(value: T): T {
 }
 
 const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000",
+  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001",
 });
 
 api.interceptors.request.use((config) => {
@@ -47,16 +48,14 @@ api.interceptors.response.use(
       if (refresh) {
         try {
           const { data } = await axios.post(
-            `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/v1/auth/refresh`,
+            `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001"}/api/v1/auth/refresh`,
             { refresh_token: refresh }
           );
-          localStorage.setItem("access_token", data.access_token);
-          localStorage.setItem("refresh_token", data.refresh_token);
+          syncAuthTokens(data.access_token, data.refresh_token);
           original.headers!["Authorization"] = `Bearer ${data.access_token}`;
           return api(original);
         } catch {
-          localStorage.removeItem("access_token");
-          localStorage.removeItem("refresh_token");
+          clearAuthState();
           window.location.href = "/login";
         }
       }
@@ -239,5 +238,6 @@ export const mediaApi = {
       { headers: { "Content-Type": "multipart/form-data" } }
     );
   },
-  presign: (mediaObjectId: string) => api.get<{ url: string }>(`/api/v1/media/${mediaObjectId}/presign`),
+  presign: (key: string) =>
+    api.get<{ url: string }>(`/api/v1/media/presign?key=${encodeURIComponent(key)}`),
 };

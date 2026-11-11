@@ -1,6 +1,9 @@
-param([string]$ApiToken = "pk_78664464_YOEEVCMU6YMY19QX1T5OPSYRPVLY7RGS")
+param([string]$ApiToken)
 
-$h = @{ Authorization = $ApiToken; "Content-Type" = "application/json" }
+. (Join-Path $PSScriptRoot "clickup_common.ps1")
+
+$config = Resolve-ClickUpConfig -ApiToken $ApiToken
+$h = $config.Headers
 
 # Stage 1 (901327298399): ALL tasks done
 # Stage 2 (901327298400): all except "webhook_events" task

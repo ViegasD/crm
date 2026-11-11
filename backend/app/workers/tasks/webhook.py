@@ -8,7 +8,7 @@ replay_stale_webhook_events  — scheduled every 5 min by Celery Beat.
 process_webhook_event  — processes a single stored webhook event.
     Loads the raw payload, instantiates the correct adapter (skip sig check
     since the event was already verified on first receipt), and calls
-    handle_inbound_normalized_event for each parsed NormalizedEvent.
+    persist_normalized_event for each parsed NormalizedEvent.
 """
 import asyncio
 import logging
@@ -20,7 +20,7 @@ from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.enums import WebhookEventStatus, WhatsAppProvider
 from app.models.webhook import WebhookEvent
-from app.services.message_service import handle_inbound_normalized_event
+from app.services.message_service import persist_normalized_event
 from app.services.webhook_service import update_event_status
 from app.workers.celery_app import celery_app
 
@@ -121,7 +121,7 @@ async def _run_event(we_id: UUID) -> None:
         creds: dict = decrypt_payload(creds_row.encrypted_payload) if creds_row else {}
 
         provider = we.provider
-        raw_payload = we.payload
+        raw_payload = we.raw_payload
 
     # Instantiate adapter based on provider (outside session — no DB calls needed)
     if provider in (WhatsAppProvider.evolution_baileys.value, WhatsAppProvider.evolution_cloud.value):
@@ -151,5 +151,5 @@ async def _run_event(we_id: UUID) -> None:
         event.workspace_id = str(account.workspace_id)
         event.channel_account_id = str(account.id)
         async with AsyncSessionLocal() as session:
-            await handle_inbound_normalized_event(session, event)
+            await persist_normalized_event(session, account, event)
             await session.commit()

@@ -84,6 +84,7 @@ class ConvPriority(str, enum.Enum):
 class MessageType(str, enum.Enum):
     text = "text"
     image = "image"
+    sticker = "sticker"
     audio = "audio"
     video = "video"
     file = "file"
@@ -152,8 +153,3 @@ class ChannelAccountStatus(str, enum.Enum):
     disconnected = "disconnected"
 
 
-class WebhookEventStatus(str, enum.Enum):
-    received = "received"
-    processing = "processing"
-    processed = "processed"
-    failed = "failed"
