@@ -1,149 +1,53 @@
-# Scripts Usage
+# Ferramentas ClickUp
 
-This folder contains helper scripts for ClickUp import, status checking, and task updates.
+A trilha ativa e MVP 00-06 no folder CRM2 `901318283724`. Dados de planejamento ficam em `docs/planning/clickup/`; snapshots e registros legados ficam em `docs/archive/clickup/`.
 
-## Delivery-first roadmap (November 2026)
+## Configuracao local
 
-The active roadmap is `MVP 00` through `MVP 06`. Legacy CRM tasks were first
-preserved, then the user requested their deletion with an external backup.
-The legacy importer and close-done helper describe the previous roadmap; do not
-use them to recreate deleted legacy work without a new explicit request.
+Copie `.env.example` para `.env` nesta pasta e configure `CLICKUP_API_TOKEN`. O arquivo `.env` existente foi preservado e e ignorado pelo Git.
 
-Preview the delivery backlog plan:
+## Consultas
 
-```powershell
-backend/.venv/Scripts/python.exe scripts/clickup_rework_delivery.py
-```
-
-Apply the plan (renames legacy lists and creates missing lists/tasks; never closes tasks):
-
-```powershell
-backend/.venv/Scripts/python.exe scripts/clickup_rework_delivery.py --apply
-```
-
-The script uses the CRM2 folder `901318283724` explicitly and credentials from
-`scripts/.env`. Plans and results are under `docs/CLICKUP_*2026-11-11.json`.
-Task dependencies are documented by stable codes in descriptions; native
-ClickUp dependency links are not created. Re-running preserves existing tasks
-matched by code and does not overwrite their subsequent progress.
-
-The one-time deletion record is `docs/CLICKUP_LEGACY_DELETION_2026-11-11.json`.
-The applied date plan is `docs/CLICKUP_SCHEDULE_2026-11-11.json`; its script
-`clickup_schedule_delivery.py` updates dates immediately when executed, so review
-its fixed start date/ranges before using it again.
-
-## Setup
-
-Create a local env file from `scripts/.env.example`:
-
-```dotenv
-CLICKUP_API_TOKEN=pk_xxx
-CLICKUP_FOLDER_ID=901318283724
-```
-
-Save it as `scripts/.env`.
-
-`scripts/.env` is ignored by git and should be used for local secrets only.
-
-## Available Scripts
-
-### `clickup_import.ps1`
-
-Creates the CRM2 ClickUp lists and tasks inside a target folder.
-
-Usage:
-
-```powershell
-.\scripts\clickup_import.ps1
-```
-
-Or explicitly:
-
-```powershell
-.\scripts\clickup_import.ps1 -ApiToken "pk_xxx" -FolderId "901318283724"
-```
-
-### `clickup_check.ps1`
-
-Reads the ClickUp folder lists and prints task status for each list.
-
-Usage:
-
-```powershell
-.\scripts\clickup_check.ps1
-```
-
-Include closed tasks:
+Da raiz do repositorio:
 
 ```powershell
 .\scripts\clickup_check.ps1 -IncludeClosed
 ```
 
-Write a JSON report:
+Para salvar um retrato local sem poluir arquivos versionados:
 
 ```powershell
-.\scripts\clickup_check.ps1 -IncludeClosed -OutputJsonPath .\scripts\clickup_report.json
+.\scripts\clickup_check.ps1 -IncludeClosed -OutputJsonPath .\var\clickup-report.json
 ```
 
-### `clickup_update.ps1`
+Crie `var/` antes de usar esse destino. O check e somente leitura, salvo o arquivo de saida solicitado. Token invalido retorna `OAUTH_025`; folder incorreto pode retornar 404 mesmo com chave valida.
 
-Applies task updates from `scripts/clickup_update_plan.json`.
+## Plano delivery-first
 
-Usage:
+Preview local, sem requests nem mudancas remotas:
 
 ```powershell
-.\scripts\clickup_update.ps1
+backend/.venv/Scripts/python.exe scripts/clickup_rework_delivery.py
 ```
 
-Use a custom plan file:
+Com `--apply`, cria apenas listas/tarefas ausentes previstas no plano. As listas legadas excluidas nao fazem mais parte do plano. Tarefas existentes sao identificadas por codigo Dxx e seu progresso nao e sobrescrito. Nao executar mutacoes sem tarefa autorizada pelo usuario.
+
+## Atualizacoes explicitas
+
+Copie `clickup_update_plan.example.json` para `clickup_update_plan.local.json` e preencha apenas alteracoes autorizadas. O exemplo esta vazio. Cada item usa `listId`, `taskId` ou `taskName`, e opcionalmente `status`/`comment`.
 
 ```powershell
-.\scripts\clickup_update.ps1 -PlanPath .\scripts\my_clickup_updates.json
+.\scripts\clickup_update.ps1 -PlanPath .\scripts\clickup_update_plan.local.json
 ```
 
-Plan file format:
+Este comando altera ClickUp e pode publicar comentarios. A reorganizacao local nao o executou.
 
-```json
-{
-  "updates": [
-    {
-      "listId": "901327298400",
-      "taskName": "Tabela webhook_events — ingestão durável",
-      "status": "Closed",
-      "comment": "Implemented and validated locally."
-    }
-  ]
-}
-```
+## Manutencao de uso pontual
 
-Each item must include:
+- `clickup_schedule_delivery.py`: reaplica imediatamente as datas fixas de 16/11 a 14/12/2026 quando executado; nao e consulta nem scheduler generico.
+- `clickup_remove_legacy.py`: preview por padrao; `--apply` foi usado para a exclusao autorizada de 138 tarefas. Usa registros historicos e nao deve ser reaplicado a outro backlog.
+- `clickup_common.ps1`: configuracao e helpers dos scripts PowerShell; nao e um comando de mutacao por si so.
 
-- `listId`
-- `taskId` or `taskName`
+Os antigos `clickup_import.ps1`, `clickup_close_done.ps1` e o plano de fechamento anterior foram arquivados em `docs/archive/clickup/`. Os scripts historicos estao como texto e nao fazem parte do fluxo ativo. Credenciais continuam somente em `scripts/.env`.
 
-Optional fields:
-
-- `status`
-- `comment`
-
-### `clickup_close_done.ps1`
-
-Legacy helper that closes a predefined subset of tasks for specific lists.
-
-Usage:
-
-```powershell
-.\scripts\clickup_close_done.ps1
-```
-
-### `clickup_common.ps1`
-
-Shared helper functions used by the other ClickUp scripts.
-
-This file is not intended to be run directly.
-
-## Notes
-
-- If ClickUp returns `OAUTH_025`, the API token is invalid.
-- Prefer `scripts/.env` or explicit parameters over hardcoding tokens in scripts.
-- `clickup_update.ps1` is safer than editing task statuses manually inside scripts because the update intent lives in a separate JSON file.
+Dependencias de tarefas sao descritas por codigo nos registros; links nativos de dependencia nao foram criados. O backup externo de tarefas excluidas e documentado no registro historico de exclusao.

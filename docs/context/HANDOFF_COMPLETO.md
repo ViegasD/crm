@@ -1,6 +1,8 @@
 # HANDOFF COMPLETO — Agência de marketing, CRM e gestão de entregas
 Atualização: 09/11/2026. Idioma: português brasileiro.
 
+> Organizacao local em 11/11: os ZIPs originais e o PDF disponivel estao em `docs/sources/`. Os caminhos `fontes/`, `propostas/` e o manifesto mencionados no handoff abaixo pertencem ao pacote de origem; nao estao todos presentes neste checkout. O TXT das conversas pode ser lido dentro dos ZIPs. Para o estado posterior, consulte `SCOPE.md`, `ESCOPO_STATUS_CRM2.md` e `docs/README.md` a partir da raiz.
+
 ## Leia primeiro
 A decisão MAIS RECENTE é a prioridade do MVP: **gestão de entregas de marketing e e-commerce**. CRM comercial fica em segundo plano. A proposta é comercial, não contrato; PDF detalhado, sem cabeçalho identificando destinatário/proponente e SEM valores. Não incluir revenda/distribuição agora.
 

@@ -1,7 +1,7 @@
 """One-shot script: resolve placeholder group contact names from Evolution API.
 
 Run once from repo root:
-    backend\.venv\Scripts\python.exe backend\backfill_group_names.py
+    backend\.venv\Scripts\python.exe backend\tools\backfill_group_names.py
 """
 import asyncio
 

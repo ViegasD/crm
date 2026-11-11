@@ -19,7 +19,7 @@ from clickup_rework_delivery import ROOT, FOLDER, configuration
 
 
 def run(apply=False):
-    baseline = json.loads((ROOT / "docs/CLICKUP_SNAPSHOT_2026-11-11.json").read_text(encoding="utf-8-sig"))
+    baseline = json.loads((ROOT / "docs/archive/clickup/CLICKUP_SNAPSHOT_2026-11-11.json").read_text(encoding="utf-8-sig"))
     legacy_ids = {task["id"] for task in baseline["tasks"]}
     list_ids = {task["listId"] for task in baseline["tasks"]}
     assert len(legacy_ids) == 138 and len(list_ids) == 23
@@ -95,7 +95,7 @@ def run(apply=False):
                                                    "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
     result = {"backupPath": str(backup), "deletedTaskIds": [], "deletedListIds": [],
               "attachmentBackup": "metadata and URLs only"}
-    result_path = ROOT / "docs/CLICKUP_LEGACY_DELETION_2026-11-11.json"
+    result_path = ROOT / "docs/archive/clickup/CLICKUP_LEGACY_DELETION_2026-11-11.json"
 
     def save():
         result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -115,7 +115,7 @@ def run(apply=False):
             api("DELETE", f"list/{list_id}")
             result["deletedListIds"].append(list_id)
             save()
-    plan_path = ROOT / "docs/CLICKUP_DELIVERY_PLAN_2026-11-11.json"
+    plan_path = ROOT / "docs/planning/clickup/CLICKUP_DELIVERY_PLAN_2026-11-11.json"
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     plan["historicalLegacyLists"] = plan["legacyLists"]
     plan["legacyLists"] = []

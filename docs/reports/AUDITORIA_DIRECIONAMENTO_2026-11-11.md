@@ -2,7 +2,7 @@
 
 Data: 11/11/2026. Avaliação do checkout local, incluindo alterações ainda não commitadas. Esta auditoria não altera código de produto nem status no ClickUp.
 
-> Atualizacao posterior no mesmo dia: a auditoria abaixo preserva o retrato anterior ao fetch. Foram encontrados commits remotos com implementacao Stage 9 e timeline, ausentes daquele checkout. O usuario autorizou integracao e realinhamento do ClickUp. Consulte `REALINHAMENTO_2026-11-11.md` e `INTEGRACAO_VALIDACAO_2026-11-11.md` para o estado posterior; ausencia local nao deve ser interpretada como ausencia nas branches remotas.
+> Atualizacao posterior no mesmo dia: a auditoria abaixo preserva o retrato anterior ao fetch. Foram encontrados commits remotos com implementacao Stage 9 e timeline, ausentes daquele checkout. O usuario autorizou integracao e realinhamento do ClickUp. Consulte `docs/planning/REALINHAMENTO_2026-11-11.md` e `docs/reports/INTEGRACAO_VALIDACAO_2026-11-11.md` para o estado posterior; ausencia local nao deve ser interpretada como ausencia nas branches remotas.
 
 ## Parecer
 
@@ -11,9 +11,9 @@ O MVP mudou para gestão de entregas de marketing e e-commerce. O repositório e
 ## Fontes e precedência
 
 1. A conversa de 09/11/2026, às 09:22-09:23, no ZIP menor em `docs/`, confirma diretamente a inversão: garantir entregas de marketing/e-commerce e deixar comercial em segundo plano.
-2. `docs/HANDOFF_COMPLETO.md`, de 09/11, registra essa decisão e distingue prioridade confirmada de detalhamento proposto.
+2. `docs/context/HANDOFF_COMPLETO.md`, de 09/11, registra essa decisão e distingue prioridade confirmada de detalhamento proposto.
 3. O TXT dentro do ZIP de Ruan contextualiza as necessidades históricas de 05-06/11: marketing, tráfego, comercial, financeiro e e-commerce. Áudios e vídeos não foram transcritos nem analisados nesta auditoria.
-4. `docs/Proposta.pdf`, seção 1, prioriza o núcleo comercial; seção 7 exclui gestão de projetos de marketing, aprovações e e-commerce. Portanto, está superada pela decisão de 09/11 e precisa ser revisada antes de novo uso comercial.
+4. `docs/sources/Proposta.pdf`, seção 1, prioriza o núcleo comercial; seção 7 exclui gestão de projetos de marketing, aprovações e e-commerce. Portanto, está superada pela decisão de 09/11 e precisa ser revisada antes de novo uso comercial.
 5. `SCOPE.md` é um escopo extenso de CRM omnichannel com IA. `STRUCTURE.md` mistura estrutura prevista com arquivos efetivos: não comprova implementação. `API.md` documenta APIs de atendimento, sem domínio de entregas.
 6. `ESCOPO_STATUS_CRM2.md` tem auditoria datada de 21/05/2026: token inválido, contagens antigas e ausência de outbound não descrevem integralmente o estado atual.
 7. `MODO_DE_TRABALHO_CRM2.md` exige confrontar stages com código integrado e validado antes de considerá-los concluídos.
@@ -42,7 +42,7 @@ A inspeção incluiu inventário de modelos, migrations, rotas registradas, pág
 - A configuração local resolve `CLICKUP_FOLDER_ID=9013086181`. Esse identificador pertence a um workspace ClickUp e retorna HTTP 404 / `SHARD_006` ao ser usado como folder.
 - A pasta CRM2 acessível está no espaço `viponline`, com ID **901318283724**. A consulta funcionou passando esse ID explicitamente. A configuração local não foi alterada.
 - Retrato coletado com `include_closed=true`, `subtasks=true` e paginação: **23 listas, 138 tarefas, 32 com tipo de status `closed`, 106 não fechadas**. As não fechadas incluem tarefas em revisão.
-- Snapshot sem credenciais: `docs/CLICKUP_SNAPSHOT_2026-11-11.json`. Inclui IDs, nomes, estados e URLs para rastreabilidade.
+- Snapshot sem credenciais: `docs/archive/clickup/CLICKUP_SNAPSHOT_2026-11-11.json`. Inclui IDs, nomes, estados e URLs para rastreabilidade.
 - As listas ainda seguem o roadmap antigo. Referências a Shopify, vertical packs e e-commerce no inbox não equivalem a gestão de entregas de projetos e-commerce.
 - Nenhuma tarefa foi criada, comentada, reaberta ou encerrada nesta revisão.
 

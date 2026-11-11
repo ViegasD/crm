@@ -13,8 +13,8 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "901318283724"
-PLAN = ROOT / "docs/CLICKUP_DELIVERY_PLAN_2026-11-11.json"
-RESULT = ROOT / "docs/CLICKUP_REWORK_RESULT_2026-11-11.json"
+PLAN = ROOT / "docs/planning/clickup/CLICKUP_DELIVERY_PLAN_2026-11-11.json"
+RESULT = ROOT / "docs/planning/clickup/CLICKUP_REWORK_RESULT_2026-11-11.json"
 
 
 def configuration():
@@ -108,7 +108,7 @@ def run(apply=False):
                     "\n\nDependencias: " + (", ".join(task.get("dependsOn", [])) or "nenhuma") +
                     "\n\nPlanejamento em 11/11/2026. Detalhamento funcional proposto; validar decisoes D00 antes de implementa-lo. "
                     "So encerrar com implementacao integrada, evidencias tecnicas e aceite manual quando aplicavel. "
-                    "Sem prazo ou responsavel presumido. Fontes: docs/HANDOFF_COMPLETO.md e docs/REALINHAMENTO_2026-11-11.md."
+                    "Sem prazo ou responsavel presumido. Fontes: docs/context/HANDOFF_COMPLETO.md e docs/planning/REALINHAMENTO_2026-11-11.md."
                 )
                 created = api("POST", f"list/{list_id}/task",
                               {"name": task["code"] + " - " + task["name"], "description": description,

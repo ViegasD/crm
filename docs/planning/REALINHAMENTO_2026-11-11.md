@@ -1,12 +1,12 @@
 # Realinhamento do CRM2 - 11/11/2026
 
-> Decisao posterior do usuario: excluir tarefas legadas e definir datas com inicio em 16/11/2026. A preservacao descrita abaixo registra a primeira etapa; a exclusao autorizada tem backup externo e registro em `CLICKUP_LEGACY_DELETION_2026-11-11.json`. A trilha ativa passa a conter apenas as sete listas MVP, com 30 tarefas. Cronograma provisorio de 20 dias uteis: 16/11 a 14/12/2026, conforme `CLICKUP_SCHEDULE_2026-11-11.json`.
+> Decisao posterior do usuario: excluir tarefas legadas e definir datas com inicio em 16/11/2026. A preservacao descrita abaixo registra a primeira etapa; a exclusao autorizada tem backup externo e registro em `docs/archive/clickup/CLICKUP_LEGACY_DELETION_2026-11-11.json`. A trilha ativa passa a conter apenas as sete listas MVP, com 30 tarefas. Cronograma provisorio de 20 dias uteis: 16/11 a 14/12/2026, conforme `docs/planning/clickup/CLICKUP_SCHEDULE_2026-11-11.json`.
 
 ## Diretriz e organizacao do trabalho
 
 Confirmado pela conversa de 09/11: priorizar gestao de entregas de marketing e e-commerce; comercial fica em segundo plano. O usuario autorizou reorganizar ClickUp e integrar trabalho remoto em 11/11.
 
-O plano `CLICKUP_DELIVERY_PLAN_2026-11-11.json` preserva as 23 listas existentes com prefixo `[LEGADO CRM]`, sem apagar tarefas ou mudar seus estados. Cria sete listas e 30 tarefas com codigos estaveis, criterios de aceite e dependencias documentadas. As tarefas novas ficam abertas; nao recebem prazo ou responsavel presumido. O resultado com IDs/URLs sera salvo em `CLICKUP_REWORK_RESULT_2026-11-11.json`.
+O plano `docs/planning/clickup/CLICKUP_DELIVERY_PLAN_2026-11-11.json` preserva as 23 listas existentes com prefixo `[LEGADO CRM]`, sem apagar tarefas ou mudar seus estados. Cria sete listas e 30 tarefas com codigos estaveis, criterios de aceite e dependencias documentadas. As tarefas novas ficam abertas; nao recebem prazo ou responsavel presumido. O resultado com IDs/URLs sera salvo em `docs/planning/clickup/CLICKUP_REWORK_RESULT_2026-11-11.json`.
 
 As listas sao: MVP 00 diretriz/validacao; MVP 01 fundacao/seguranca; MVP 02 clientes/servicos; MVP 03 marketing; MVP 04 e-commerce; MVP 05 painel/homologacao/producao; MVP 06 WhatsApp condicionado ao fluxo. O detalhamento do handoff continua proposto ate validacao das tarefas D00. Portal de cliente, recorrencia, regras de aprovacao e WhatsApp nao se tornam compromissos por constarem no backlog.
 

@@ -1,5 +1,7 @@
 # Modo de trabalho - CRM2
 
+Entradas atuais: `README.md`, `SCOPE.md` e `ESCOPO_STATUS_CRM2.md` na raiz. Contexto em `docs/context/`, planejamento em `docs/planning/`, evidencias em `docs/reports/` e referencias tecnicas em `docs/reference/`. `docs/archive/` preserva historico; nao representa prioridade atual. Fontes privadas em `docs/sources/` e saidas locais em `var/` nao devem ser adicionadas ao Git.
+
 Regra operacional do projeto:
 
 - O desenvolvimento sera feito por stage.

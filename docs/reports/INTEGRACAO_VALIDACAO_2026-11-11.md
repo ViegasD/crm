@@ -59,7 +59,7 @@ Aceite: comportamentos e dados correspondem aos contratos aprovados; erros sao v
 
 ## ClickUp e cronograma
 
-O realinhamento criou sete listas e 30 tarefas. A verificacao inicial confirmou preservacao das 138 tarefas antigas. Em seguida o usuario pediu exclui-las: backup externo e resultado em `CLICKUP_LEGACY_DELETION_2026-11-11.json`; anexos binarios nao sao copiados, apenas metadados/URLs. A trilha ativa permanece MVP 00-06. Nenhuma tarefa nova foi fechada por inferencia.
+O realinhamento criou sete listas e 30 tarefas. A verificacao inicial confirmou preservacao das 138 tarefas antigas. Em seguida o usuario pediu exclui-las: backup externo e resultado em `docs/archive/clickup/CLICKUP_LEGACY_DELETION_2026-11-11.json`; anexos binarios nao sao copiados, apenas metadados/URLs. A trilha ativa permanece MVP 00-06. Nenhuma tarefa nova foi fechada por inferencia.
 
 Exclusao concluida: 138 tarefas e 23 listas que ficaram vazias. Backup em `C:/Users/fabio/.codex/backups/crm2-clickup-legacy-20261111/tasks.json`: detalhes de todas as tarefas e 62 comentarios; nenhum comentario referenciava respostas em thread. O backup nao e um mecanismo de restauracao automatica nem inclui os binarios anexados.
 
@@ -67,6 +67,6 @@ O usuario escolheu 16/11/2026 como inicio. A proposta, secao 5, fornece envelope
 
 Calendario: segunda a sexta, excluindo 20/11, feriado nacional. Resultado: **16/11 a 14/12/2026**. Nao foram presumidas folgas da agencia nem feriados municipais/estaduais. Fonte nacional: https://agenciagov.ebc.com.br/noticias/202512/confira-o-calendario-oficial-de-feriados-nacionais-e-pontos-facultativos-em-2026 . As datas sao planejamento provisorio, nao garantia contratual.
 
-IDs, URLs e evidencias: `CLICKUP_REWORK_RESULT_2026-11-11.json`, `CLICKUP_SCHEDULE_2026-11-11.json` e `CLICKUP_LEGACY_DELETION_2026-11-11.json`. Dependencias sao descritas por codigo; nao foram criadas dependencias nativas. Fontes WhatsApp de fabia estao mapeadas em `REALINHAMENTO_2026-11-11.md`; nenhum segredo ou regra juridica daquele produto foi copiado.
+IDs, URLs e evidencias: `docs/planning/clickup/CLICKUP_REWORK_RESULT_2026-11-11.json`, `docs/planning/clickup/CLICKUP_SCHEDULE_2026-11-11.json` e `docs/archive/clickup/CLICKUP_LEGACY_DELETION_2026-11-11.json`. Dependencias sao descritas por codigo; nao foram criadas dependencias nativas. Fontes WhatsApp de fabia estao mapeadas em `docs/planning/REALINHAMENTO_2026-11-11.md`; nenhum segredo ou regra juridica daquele produto foi copiado.
 
 Leitura final da API confirmou: sete listas MVP, 30 tarefas abertas, todas com data de inicio e vencimento conforme o plano, zero tarefas/listas legadas restantes. Os criterios de aceite e a ressalva de cronograma provisorio continuam nas descricoes; nenhum responsavel foi presumido. O plano reaplicavel foi atualizado para nao recriar listas legadas excluidas.

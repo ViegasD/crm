@@ -1,6 +1,6 @@
 param(
     [string]$ApiToken,
-    [string]$PlanPath = (Join-Path $PSScriptRoot "clickup_update_plan.json")
+    [string]$PlanPath = (Join-Path $PSScriptRoot "clickup_update_plan.local.json")
 )
 
 $ErrorActionPreference = "Stop"

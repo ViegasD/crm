@@ -35,7 +35,7 @@ def business_days():
 
 def run():
     days = business_days()
-    result_path = ROOT / "docs/CLICKUP_REWORK_RESULT_2026-11-11.json"
+    result_path = ROOT / "docs/planning/clickup/CLICKUP_REWORK_RESULT_2026-11-11.json"
     result = json.loads(result_path.read_text(encoding="utf-8"))
     token = configuration()
     schedule = {"start": str(START), "finish": str(days[-1]), "businessDays": 20,
@@ -79,7 +79,7 @@ def run():
                      "businessDayStart": first, "businessDayEnd": last,
                      "start_date": updated["start_date"], "due_date": updated["due_date"]}
             schedule["tasks"].append(entry)
-            (ROOT / "docs/CLICKUP_SCHEDULE_2026-11-11.json").write_text(
+            (ROOT / "docs/planning/clickup/CLICKUP_SCHEDULE_2026-11-11.json").write_text(
                 json.dumps(schedule, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"Scheduled {code}: {start} - {finish}", flush=True)
     assert len(schedule["tasks"]) == 30
