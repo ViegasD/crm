@@ -2,6 +2,8 @@
 
 Atualizado em 11/11/2026, fuso America/Araguaina. Destinado ao agente do colaborador que tambem trabalha neste repositorio, incluindo a frente remota Stage 3/4/9. Os commits consultados usam o mesmo nome de autor; este documento nao atribui identidade pessoal a partir disso.
 
+> Publicacao para colaboracao: usar a branch **`codex/delivery-first-integration`** como base compartilhada. Ela publica um snapshot integrado sobre `origin/main`, sem carregar o historico local que continha uma credencial antiga nem o arquivo `backend/.env.local`. Os hashes locais abaixo documentam a origem do trabalho e nao sao a referencia a buscar no remoto. Depois do push, a entrada correta e `git fetch origin` e uma branch propria derivada de `origin/codex/delivery-first-integration`. A validacao de banco/WhatsApp continua pendente; a proposta de integracao e draft.
+
 ## Missao e mudanca de direcao
 
 O cliente corrigiu a prioridade em 09/11: o MVP precisa garantir **entregas de marketing e e-commerce**. Comercial/CRM de vendas fica em segundo plano. Nao retomar automaticamente a sequencia antiga de stages omnichannel.
@@ -25,7 +27,7 @@ Base de codigo/documentacao deste handoff: **`1bcc187`**, em `main` no checkout 
 | Exclusao legada e datas | `ae779d2` | Registrou as operacoes no ClickUp |
 | Reorganizacao do workspace | `1bcc187` | Documentos atuais, arquivo historico e ferramentas reorganizados |
 
-**Esses commits locais ainda nao foram publicados no remoto.** Na consulta, `1bcc187` estava sete commits a frente de `origin/main` e cinco a frente da branch QA, sem commits remotos pendentes. Portanto, apenas executar `git pull origin main` em outro computador ainda nao entrega esta base. Revalide as referencias na sua chegada: se o commit ainda nao estiver disponivel, obtenha de Fabio a publicacao ou transferencia da base integrada antes de implementar sobre o checkout antigo. Este handoff nao afirma que a sincronizacao externa ja ocorreu.
+**Retrato anterior a publicacao:** esses commits locais ainda nao estavam no remoto. Na consulta, `1bcc187` estava sete commits a frente de `origin/main` e cinco a frente da branch QA, sem commits remotos pendentes. A publicacao posterior usa o snapshot seguro da branch indicada no aviso acima. Apenas `git pull origin main` nao entrega essa branch; obtenha `origin/codex/delivery-first-integration` e derive sua branch de trabalho dela.
 
 Depois de receber a base, preserve seu trabalho local, confira `git status` e crie sua branch de trabalho a partir dela. Nao reaplique a branch QA inteira como se ainda nao estivesse integrada; nao recrie arquivos nos caminhos antigos.
 
