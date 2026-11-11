@@ -12,6 +12,7 @@ bcrypt==4.0.1
 python-multipart==0.0.12
 redis[asyncio]==5.2.0
 celery[redis]==5.4.0
+packaging==25.0
 # AI routing is not implemented/imported by this app. Add a verified LiteLLM
 # version when that module is implemented; the old 1.51.0 pin is unavailable.
 boto3==1.35.0
