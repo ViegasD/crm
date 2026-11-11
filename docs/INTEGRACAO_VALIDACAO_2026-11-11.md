@@ -6,6 +6,8 @@ O usuario autorizou atualizar o checkout, integrar branches remotas, reorganizar
 
 Origem: `https://github.com/ViegasD/crm`. A branch QA em `33a02ea` inclui `origin/main` em `ca2616d`. O checkout original tinha o commit local `e6f8b36`, alem de alteracoes nao commitadas. Essas alteracoes de codigo/documentacao foram preservadas no checkpoint local `dcce499` antes da integracao. Segredos locais, arquivos de ambiente reais e ZIPs/PDF de origem ficaram fora desse checkpoint. Nada foi enviado ao remoto.
 
+Merge local concluido em `382b97c`. Novo fetch apos o merge confirmou zero commits remotos pendentes de ambas as branches. Mudancas posteriores de planejamento/exclusao do ClickUp sao registradas separadamente.
+
 Backup adicional dos arquivos locais alterados: `C:/Users/fabio/.codex/backups/crm2-before-sync-20261111-102906`. Referencia Git do HEAD original: `backup/pre-delivery-sync-20261111`.
 
 Foram integrados os commits remotos de macros, categorias, snooze, mencoes, views, operacao/retry de webhooks, capacidade/SLA, supervisor, presenca e timeline/reabertura. As resolucoes preservam envio WhatsApp real, anexos/midia, preview de mensagem, links de contato e atualizacoes de mensagem locais, junto dos recursos remotos. O dominio de entregas de marketing/e-commerce ainda e trabalho futuro.
@@ -59,8 +61,12 @@ Aceite: comportamentos e dados correspondem aos contratos aprovados; erros sao v
 
 O realinhamento criou sete listas e 30 tarefas. A verificacao inicial confirmou preservacao das 138 tarefas antigas. Em seguida o usuario pediu exclui-las: backup externo e resultado em `CLICKUP_LEGACY_DELETION_2026-11-11.json`; anexos binarios nao sao copiados, apenas metadados/URLs. A trilha ativa permanece MVP 00-06. Nenhuma tarefa nova foi fechada por inferencia.
 
+Exclusao concluida: 138 tarefas e 23 listas que ficaram vazias. Backup em `C:/Users/fabio/.codex/backups/crm2-clickup-legacy-20261111/tasks.json`: detalhes de todas as tarefas e 62 comentarios; nenhum comentario referenciava respostas em thread. O backup nao e um mecanismo de restauracao automatica nem inclui os binarios anexados.
+
 O usuario escolheu 16/11/2026 como inicio. A proposta, secao 5, fornece envelope de 20 dias uteis, condicionado a escopo/acessos; suas fases comerciais foram superadas. As datas aplicam a distribuicao do handoff revisado: dias 1-4 fundacao/clientes, 5-10 marketing, 11-15 e-commerce, 16-18 painel/revisoes, 19-20 QA/implantacao. WhatsApp e condicional a D00.4.
 
 Calendario: segunda a sexta, excluindo 20/11, feriado nacional. Resultado: **16/11 a 14/12/2026**. Nao foram presumidas folgas da agencia nem feriados municipais/estaduais. Fonte nacional: https://agenciagov.ebc.com.br/noticias/202512/confira-o-calendario-oficial-de-feriados-nacionais-e-pontos-facultativos-em-2026 . As datas sao planejamento provisorio, nao garantia contratual.
 
 IDs, URLs e evidencias: `CLICKUP_REWORK_RESULT_2026-11-11.json`, `CLICKUP_SCHEDULE_2026-11-11.json` e `CLICKUP_LEGACY_DELETION_2026-11-11.json`. Dependencias sao descritas por codigo; nao foram criadas dependencias nativas. Fontes WhatsApp de fabia estao mapeadas em `REALINHAMENTO_2026-11-11.md`; nenhum segredo ou regra juridica daquele produto foi copiado.
+
+Leitura final da API confirmou: sete listas MVP, 30 tarefas abertas, todas com data de inicio e vencimento conforme o plano, zero tarefas/listas legadas restantes. Os criterios de aceite e a ressalva de cronograma provisorio continuam nas descricoes; nenhum responsavel foi presumido. O plano reaplicavel foi atualizado para nao recriar listas legadas excluidas.

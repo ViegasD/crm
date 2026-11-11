@@ -1,6 +1,6 @@
 # CRM2 - Escopo e status real do projeto
 
-> **Nota de 11/11/2026:** o retrato abaixo e historico, datado de maio. O MVP mudou para entregas de marketing/e-commerce. A chave ClickUp atual e valida e o folder correto e `901318283724`. A consulta inicial teve 138 tarefas; o realinhamento preservou essas tarefas e adicionou 30 tarefas abertas em sete listas MVP. O fetch encontrou trabalho remoto Stage 3/4/9 ausente do checkout inicialmente auditado, posteriormente integrado. Consulte `docs/REALINHAMENTO_2026-11-11.md` e `docs/INTEGRACAO_VALIDACAO_2026-11-11.md` antes de usar os diagnosticos abaixo como estado atual.
+> **Nota de 11/11/2026:** o retrato abaixo e historico, datado de maio. O MVP mudou para entregas de marketing/e-commerce. A chave ClickUp atual e valida e o folder correto e `901318283724`. A consulta inicial teve 138 tarefas legadas, posteriormente excluidas a pedido do usuario apos backup externo. A trilha ativa tem 30 tarefas em sete listas MVP, com inicio escolhido em 16/11 e fim provisorio em 14/12/2026. O fetch encontrou trabalho remoto Stage 3/4/9 ausente do checkout inicialmente auditado, integrado no merge local `382b97c`. Consulte `docs/REALINHAMENTO_2026-11-11.md` e `docs/INTEGRACAO_VALIDACAO_2026-11-11.md` antes de usar os diagnosticos abaixo como estado atual.
 
 Data da auditoria: 2026-05-21
 

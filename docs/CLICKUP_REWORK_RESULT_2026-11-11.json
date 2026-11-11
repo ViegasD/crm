@@ -378,5 +378,16 @@
     "newTasksOpen": 30,
     "totalTasks": 168,
     "acceptanceDescriptionsVerified": true
+  },
+  "finalVerification": {
+    "lists": 7,
+    "tasks": 30,
+    "allOpen": true,
+    "allStartAndDueDatesVerified": true,
+    "legacyTasksRemaining": 0,
+    "legacyListsRemaining": 0,
+    "start": "2026-11-16",
+    "finish": "2026-12-14",
+    "businessDays": 20
   }
 }

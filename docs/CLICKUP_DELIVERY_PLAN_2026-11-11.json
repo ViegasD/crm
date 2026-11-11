@@ -1,100 +1,7 @@
 {
   "date": "2026-11-11",
   "folderId": "901318283724",
-  "legacyLists": [
-    {
-      "id": "901327298399",
-      "name": "P1 | Stage 1 - Auth + Workspace + Setoriza��o"
-    },
-    {
-      "id": "901327298400",
-      "name": "P1 | Stage 2 - Canal WhatsApp + Inbox Unificado"
-    },
-    {
-      "id": "901327330608",
-      "name": "P1 | Stage 2.1 - WhatsApp Templates + Janela 24h + Protocolo configuravel"
-    },
-    {
-      "id": "901327298403",
-      "name": "P1 | Stage 3 - Ações de Conversa Básicas"
-    },
-    {
-      "id": "901327298407",
-      "name": "P1 | Stage 4 - Segurança de Webhooks"
-    },
-    {
-      "id": "901327298411",
-      "name": "P1 | Stage 9 - Gest�o de Capacidade + Pol�ticas de SLA"
-    },
-    {
-      "id": "901327298408",
-      "name": "P1 | Stage 5 - Flow Builder"
-    },
-    {
-      "id": "901327298412",
-      "name": "P2 | Stage 6 - Integra��o AI - Bot Aut�nomo"
-    },
-    {
-      "id": "901327298414",
-      "name": "P2 | Stage 7 - Copilot de IA para Agentes"
-    },
-    {
-      "id": "901327298415",
-      "name": "P2 | Stage 8 - Auditoria + Logs"
-    },
-    {
-      "id": "901327298418",
-      "name": "P2 | Stage 10 - Dashboard Anal�tico B�sico"
-    },
-    {
-      "id": "901327298421",
-      "name": "P2 | Stage 12 - Demais Canais"
-    },
-    {
-      "id": "901327298424",
-      "name": "P2 | Stage 13 - Categoriza��o + Pastas"
-    },
-    {
-      "id": "901327298427",
-      "name": "P2 | Stage 20 - Help Center (Base de Conhecimento)"
-    },
-    {
-      "id": "901327298428",
-      "name": "P2 | Stage 21 - Live Chat (Widget Web)"
-    },
-    {
-      "id": "901327298429",
-      "name": "P3 | Stage 11 - Billing & Planos"
-    },
-    {
-      "id": "901327298432",
-      "name": "P3 | Stage 14 - Dashboard Anal�tico Avan�ado"
-    },
-    {
-      "id": "901327298433",
-      "name": "P3 | Stage 15 - Campanhas de Disparo em Massa"
-    },
-    {
-      "id": "901327298441",
-      "name": "P3 | Stage 16 - Macros"
-    },
-    {
-      "id": "901327298445",
-      "name": "P3 | Stage 17 - White-label / Custom Branding"
-    },
-    {
-      "id": "901327298447",
-      "name": "P3 | Stage 18 - SSO / SAML"
-    },
-    {
-      "id": "901327298448",
-      "name": "P3 | Stage 19 - Permiss�es Granulares (Roles Avan�ados)"
-    },
-    {
-      "id": "901327298450",
-      "name": "P3 | Stage 22 - Integra��es de Terceiros"
-    }
-  ],
+  "legacyLists": [],
   "lists": [
     {
       "name": "MVP 00 | Diretriz e validacao de escopo",
@@ -552,5 +459,100 @@
         }
       ]
     }
-  ]
+  ],
+  "historicalLegacyLists": [
+    {
+      "id": "901327298399",
+      "name": "P1 | Stage 1 - Auth + Workspace + Setoriza��o"
+    },
+    {
+      "id": "901327298400",
+      "name": "P1 | Stage 2 - Canal WhatsApp + Inbox Unificado"
+    },
+    {
+      "id": "901327330608",
+      "name": "P1 | Stage 2.1 - WhatsApp Templates + Janela 24h + Protocolo configuravel"
+    },
+    {
+      "id": "901327298403",
+      "name": "P1 | Stage 3 - Ações de Conversa Básicas"
+    },
+    {
+      "id": "901327298407",
+      "name": "P1 | Stage 4 - Segurança de Webhooks"
+    },
+    {
+      "id": "901327298411",
+      "name": "P1 | Stage 9 - Gest�o de Capacidade + Pol�ticas de SLA"
+    },
+    {
+      "id": "901327298408",
+      "name": "P1 | Stage 5 - Flow Builder"
+    },
+    {
+      "id": "901327298412",
+      "name": "P2 | Stage 6 - Integra��o AI - Bot Aut�nomo"
+    },
+    {
+      "id": "901327298414",
+      "name": "P2 | Stage 7 - Copilot de IA para Agentes"
+    },
+    {
+      "id": "901327298415",
+      "name": "P2 | Stage 8 - Auditoria + Logs"
+    },
+    {
+      "id": "901327298418",
+      "name": "P2 | Stage 10 - Dashboard Anal�tico B�sico"
+    },
+    {
+      "id": "901327298421",
+      "name": "P2 | Stage 12 - Demais Canais"
+    },
+    {
+      "id": "901327298424",
+      "name": "P2 | Stage 13 - Categoriza��o + Pastas"
+    },
+    {
+      "id": "901327298427",
+      "name": "P2 | Stage 20 - Help Center (Base de Conhecimento)"
+    },
+    {
+      "id": "901327298428",
+      "name": "P2 | Stage 21 - Live Chat (Widget Web)"
+    },
+    {
+      "id": "901327298429",
+      "name": "P3 | Stage 11 - Billing & Planos"
+    },
+    {
+      "id": "901327298432",
+      "name": "P3 | Stage 14 - Dashboard Anal�tico Avan�ado"
+    },
+    {
+      "id": "901327298433",
+      "name": "P3 | Stage 15 - Campanhas de Disparo em Massa"
+    },
+    {
+      "id": "901327298441",
+      "name": "P3 | Stage 16 - Macros"
+    },
+    {
+      "id": "901327298445",
+      "name": "P3 | Stage 17 - White-label / Custom Branding"
+    },
+    {
+      "id": "901327298447",
+      "name": "P3 | Stage 18 - SSO / SAML"
+    },
+    {
+      "id": "901327298448",
+      "name": "P3 | Stage 19 - Permiss�es Granulares (Roles Avan�ados)"
+    },
+    {
+      "id": "901327298450",
+      "name": "P3 | Stage 22 - Integra��es de Terceiros"
+    }
+  ],
+  "legacyDeletedByUserRequest": "2026-11-11"
 }
