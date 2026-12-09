@@ -15,6 +15,16 @@ O mesmo número poderá receber e responder nos dois produtos. Cada empresa conc
 3. O envio tem chave de idempotência por número, produto e workspace. Repetir o mesmo pedido reaproveita o registro. Requisições distintas de dois atendentes são dois envios intencionais. A confirmação do provedor associa o ID da mensagem ao pedido e gera uma entrega para cada caixa autorizada, incluindo a de origem.
 4. Status de entrega seguem a identidade da mensagem. Exibir ou abrir a conversa atualiza a leitura interna da caixa. Uma confirmação de leitura ao WhatsApp é uma ação própria. Se os dois produtos tiverem automação, só um será o responsável pela resposta automática por número.
 
+## Onde os serviços ficam
+
+- **VPS `hermes-prod`.** Hospeda o GUTO e receberá o roteador em um serviço independente. O roteador terá sua própria fila persistente e entregará eventos ao GUTO pela rede interna da VPS e ao CRM por HTTPS autenticado. Cada destino tem seu próprio registro de entrega e de tentativas. Assim, uma indisponibilidade do CRM permite reentregar seus eventos enquanto o GUTO segue recebendo.
+- **VPS `crm2-dev`.** O CRM já roda no EasyPanel em `hermes / crm2-dev`. Reusar essa instalação, com os volumes e a chave de criptografia existentes. O CRM enviará as solicitações de resposta ao roteador por HTTPS autenticado. Os bancos, Redis e credenciais de cada serviço ficam no seu ambiente.
+- **Migração da Meta.** Primeiro validar o roteador com destinos de teste nos dois servidores. Depois ativar somente uma conta piloto. Guardar a configuração anterior do callback dessa conta para poder voltar a usá-la.
+
+### Base conferida em 9 de dezembro de 2026
+
+O endpoint de saúde do CRM no EasyPanel respondeu `ok` e o do GUTO respondeu `healthy`. O CRM instalado descende da `main` do `ViegasD/crm` (`ca2616d`). As imagens ainda carregam a tag `8014fa7`. O marcador de deploy e os arquivos conferidos em execução, incluindo os ajustes de mídia e as dependências do worker, correspondem a `42c653d`, com 13 commits adicionais sobre a `main`. Usar essa revisão como referência para compatibilidade de deploy. Os 12 testes sintéticos do contrato passaram em uma cópia temporária dos adaptadores dessa revisão. O teste cobriu o contrato de roteamento, sem executar os servidores.
+
 ## Etapas
 
 - [x] Implementar o contrato em `backend/app/channels/whatsapp/shared_routing.py` e exercitá-lo com dados sintéticos em `tests/test_whatsapp_shared_routing.py`.
