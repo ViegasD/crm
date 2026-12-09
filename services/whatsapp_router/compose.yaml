@@ -1,0 +1,32 @@
+name: whatsapp-router
+services:
+  whatsapp-router:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WHATSAPP_ROUTER_SETTINGS_FILE: /run/secrets/whatsapp-router.json
+      WHATSAPP_ROUTER_DATABASE_URL: ${WHATSAPP_ROUTER_DATABASE_URL:?Set the dedicated PostgreSQL database URL}
+    volumes:
+      - type: bind
+        source: ${WHATSAPP_ROUTER_SETTINGS_PATH:?Set the read-only settings file path}
+        target: /run/secrets/whatsapp-router.json
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - guto
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+networks:
+  guto:
+    external: true
+    name: ${WHATSAPP_ROUTER_NETWORK:?Set the existing GUTO proxy/backend network}

@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!main.py
+!service.py
+!settings.py
+!store.py
+!Dockerfile

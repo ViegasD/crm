@@ -47,7 +47,9 @@ function MessageBubble({ msg }: { msg: Message }) {
   const isAgent = msg.senderType === "agent";
   const isNote = msg.type === "internal_note";
   const isSystem = msg.type === "activity" || msg.senderType === "system";
-  const statusLabel = getProviderStatusLabel(msg.providerStatus, msg.providerStatusError);
+  const statusLabel = msg.providerStatus === "unknown"
+    ? "Envio sem confirmação"
+    : getProviderStatusLabel(msg.providerStatus, msg.providerStatusError);
 
   if (isSystem) {
     return (
@@ -77,8 +79,10 @@ function MessageBubble({ msg }: { msg: Message }) {
             <AttachmentPreview key={i} attachment={att} messageType={msg.type} tone={isAgent ? "agent" : "contact"} />
           ))}
         </div>
-        <div className="px-1 text-[10px] text-muted flex items-center gap-2">
+        <div className="px-1 text-[10px] text-muted flex flex-wrap items-center gap-x-2">
           <span>{format(new Date(msg.createdAt), "HH:mm")}</span>
+          {msg.sharedWhatsappOrigin === "guto" && <span>Via GUTO</span>}
+          {msg.sharedWhatsappOrigin === "phone" && <span>Via WhatsApp Business</span>}
           {isAgent && statusLabel && <span>{statusLabel}</span>}
         </div>
       </div>

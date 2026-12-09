@@ -48,12 +48,13 @@ export default function InboxPage() {
     if (!currentWorkspace || !accessToken) return;
     const pendingRefreshes = pendingRefreshesRef.current;
     const socket = new WorkspaceSocket(currentWorkspace.id, accessToken);
+    let active = true;
     socket.connect();
 
     const fetchConversationMessage = async (conversationId: string, messageId: string): Promise<Message | null> => {
-      const r = await messagesApi.list(currentWorkspace.id, conversationId, { page_size: 10 });
-      const messages = (r.data.items ?? []) as Message[];
-      return messages.find((item) => item.id === messageId) ?? null;
+      if (!messageId || !active) return null;
+      const r = await messagesApi.get(currentWorkspace.id, conversationId, messageId);
+      return active ? r.data as Message : null;
     };
 
     const schedulePendingRefresh = (conversationId: string, messageId: string, attempt = 1): void => {
@@ -84,7 +85,6 @@ export default function InboxPage() {
       if (event.type === "message.new") {
         const convId = event.conversation_id as string;
         const messageId = event.message_id as string;
-        // Fetch the new message
         try {
           const freshMessage = await fetchConversationMessage(convId, messageId);
           if (freshMessage) {
@@ -111,6 +111,7 @@ export default function InboxPage() {
     });
 
     return () => {
+      active = false;
       for (const timeoutId of pendingRefreshes.values()) {
         window.clearTimeout(timeoutId);
       }

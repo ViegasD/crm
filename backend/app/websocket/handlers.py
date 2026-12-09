@@ -1,8 +1,11 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError
+from sqlalchemy import select
 from uuid import UUID
 
+from app.core.database import AsyncSessionLocal
 from app.core.security import decode_token
+from app.models.workspace import UserWorkspaceMembership
 from app.services.presence_idle import mark_agent_active
 from app.websocket.manager import manager
 
@@ -26,6 +29,15 @@ async def websocket_endpoint(websocket: WebSocket, workspace_id: str):
         await websocket.close(code=4001)
         return
 
+    async with AsyncSessionLocal() as db:
+        membership = await db.scalar(select(UserWorkspaceMembership.id).where(
+            UserWorkspaceMembership.workspace_id == workspace_uuid,
+            UserWorkspaceMembership.user_id == user_id,
+        ))
+    if membership is None:
+        await websocket.close(code=4003)
+        return
+    workspace_id = str(workspace_uuid)
     await manager.connect(workspace_id, websocket)
     await mark_agent_active(workspace_uuid, user_id)
     try:

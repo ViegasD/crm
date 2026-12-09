@@ -30,6 +30,7 @@ class MessageOut(BaseModel):
     type: MessageType
     attachments: list[dict]
     is_read: bool
+    shared_whatsapp_origin: str | None = None
     provider_status: str | None = None
     provider_status_updated_at: datetime | None = None
     provider_status_error: str | None = None

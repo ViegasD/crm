@@ -269,6 +269,8 @@ async def persist_normalized_event(
     db: AsyncSession,
     channel_account: ChannelAccount,
     event: NormalizedEvent,
+    *,
+    automation_allowed: bool = True,
 ) -> Message | None:
     if event.event_type == "message.status":
         return await _persist_message_status_event(db, channel_account, event)
@@ -367,12 +369,14 @@ async def persist_normalized_event(
         except Exception:  # noqa: BLE001
             pass
 
-        try:
-            from app.services.flow_executor import run_message_received_flows
-        except ModuleNotFoundError:
-            logger.warning("Inbound flow hook unavailable; skipping message-triggered flows")
-        else:
-            await run_message_received_flows(db, conversation, msg)
+        if automation_allowed:
+            try:
+                from app.services.flow_executor import run_message_received_flows
+            except ModuleNotFoundError as error:
+                if error.name != "app.services.flow_executor":
+                    raise
+            else:
+                await run_message_received_flows(db, conversation, msg)
     return msg
 
 

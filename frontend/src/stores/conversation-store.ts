@@ -46,11 +46,11 @@ export const useConversationStore = create<ConversationStore>((set) => ({
   appendMessage: (msg) =>
     set((s) => {
       const existing = s.messages[msg.conversationId] ?? [];
-      if (existing.some((m) => m.id === msg.id)) return s;
+      const found = existing.some((m) => m.id === msg.id);
       return {
         messages: {
           ...s.messages,
-          [msg.conversationId]: [...existing, msg],
+          [msg.conversationId]: found ? existing.map((current) => current.id === msg.id ? msg : current) : [...existing, msg],
         },
       };
     }),

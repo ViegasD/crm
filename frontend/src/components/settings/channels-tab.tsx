@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { channelsApi } from "@/lib/api";
 import type { ChannelAccount } from "@/types/channel";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Plus, Trash2, Wifi, WifiOff } from "lucide-react";
+import { openWhatsAppSignup, prepareWhatsAppSignup, type SignupSession } from "@/lib/whatsapp-signup";
 
 const STATUS_COLORS: Record<string, string> = {
   active: "bg-green-100 text-green-700",
@@ -38,7 +39,7 @@ export function ChannelsTab() {
 
   return (
     <div className="max-w-2xl">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="font-semibold text-slate-900">Channel Accounts</h2>
           <p className="text-sm text-muted">Connect WhatsApp and other messaging channels</p>
@@ -47,6 +48,10 @@ export function ChannelsTab() {
           <Plus className="h-3.5 w-3.5" /> Add channel
         </Button>
       </div>
+      {currentWorkspace && (
+        <WhatsAppSignup key={currentWorkspace.id} workspaceId={currentWorkspace.id}
+          onAuthorized={(account) => setChannels((current) => [...current.filter((item) => item.id !== account.id), account])} />
+      )}
 
       {loading && <p className="text-sm text-muted">Loading…</p>}
       <div className="flex flex-col gap-3">
@@ -86,6 +91,64 @@ export function ChannelsTab() {
         onClose={() => setCreateOpen(false)}
         onCreated={(c) => setChannels((prev) => [...prev, c])}
       />
+    </div>
+  );
+}
+
+function WhatsAppSignup({ workspaceId, onAuthorized }: {
+  workspaceId: string; onAuthorized: (account: ChannelAccount) => void;
+}) {
+  const [available, setAvailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState<{ session: SignupSession; sdk: Awaited<ReturnType<typeof prepareWhatsAppSignup>> }>();
+  const [message, setMessage] = useState("");
+  const lifetime = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    channelsApi.signupAvailability(workspaceId).then(() => {
+      if (!controller.signal.aborted) setAvailable(true);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [workspaceId]);
+
+  async function connect() {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (ready) {
+        setReady(undefined);
+        const outcome = await openWhatsAppSignup(ready.sdk, ready.session, signal);
+        if (signal.aborted) return;
+        const { data } = await channelsApi.signupComplete(workspaceId, outcome);
+        if (signal.aborted) return;
+        onAuthorized(data);
+        setMessage("Número autorizado. Aguardando ativação do roteador.");
+      } else {
+        const { data: session } = await channelsApi.signupStart(workspaceId);
+        const sdk = await prepareWhatsAppSignup(session);
+        if (!signal.aborted) setReady({ session, sdk });
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        setMessage(error instanceof Error && error.name !== "AxiosError"
+          ? error.message : "Não foi possível autorizar o número. Inicie a conexão novamente.");
+      }
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  if (!available) return null;
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={connect}>
+        {busy ? "Conectando…" : ready ? "Continuar com a Meta" : "Conectar WhatsApp pela Meta"}
+      </Button>
+      <span role="status" className="text-sm text-muted">{message}</span>
     </div>
   );
 }

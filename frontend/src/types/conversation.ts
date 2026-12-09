@@ -68,6 +68,7 @@ export interface Message {
   senderId?: string;
   senderName?: string;
   origin?: string;
+  sharedWhatsappOrigin?: "guto" | "phone";
   content?: string;
   type: MessageType;
   attachments: Attachment[];
