@@ -2,16 +2,17 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import require_workspace_member
 from app.core.encryption import encrypt_payload
 from app.models.channel import ChannelAccount, ChannelCredential
-from app.models.enums import WhatsAppProvider
+from app.models.enums import ChannelAccountStatus, WhatsAppProvider
 from app.models.workspace import User
 from app.schemas.channel import ChannelAccountCreate, ChannelAccountOut, ChannelAccountUpdate, CredentialUpsert
+from app.services.shared_whatsapp import META_SIGNUP_MARKER, managed_signup
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/channels", tags=["channels"])
 
@@ -44,6 +45,17 @@ async def create_channel(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    if body.external_account_id == META_SIGNUP_MARKER:
+        raise HTTPException(422, "Conecte o número pelo login da Meta")
+    if body.provider == WhatsAppProvider.meta_cloud and body.phone_number_id:
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:phone, 0))"),
+                         {"phone": f"crm-meta-signup:{body.phone_number_id}"})
+        existing = await db.scalar(select(ChannelAccount.id).where(
+            ChannelAccount.provider == WhatsAppProvider.meta_cloud,
+            ChannelAccount.phone_number_id == body.phone_number_id,
+        ).limit(1))
+        if existing:
+            raise HTTPException(409, "Este número já está vinculado a um canal")
     account = ChannelAccount(
         workspace_id=workspace_id,
         channel_type=body.channel_type,
@@ -98,6 +110,8 @@ async def update_channel(
     account = await db.get(ChannelAccount, channel_id)
     if not account or account.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Channel not found")
+    if managed_signup(account) and body.enabled and account.status != ChannelAccountStatus.active:
+        raise HTTPException(409, "Conecte o número pela Meta novamente")
     for field, val in body.model_dump(exclude_none=True).items():
         setattr(account, field, val)
     return account
@@ -110,10 +124,14 @@ async def delete_channel(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    account = await db.get(ChannelAccount, channel_id)
+    account = await db.get(ChannelAccount, channel_id, with_for_update=True)
     if not account or account.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Channel not found")
-    await db.delete(account)
+    if managed_signup(account):
+        account.enabled = False
+        account.status = ChannelAccountStatus.disconnected
+    else:
+        await db.delete(account)
 
 
 @router.put("/{channel_id}/credentials", status_code=204)
@@ -128,6 +146,8 @@ async def upsert_credential(
     account = await db.get(ChannelAccount, channel_id)
     if not account or account.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Channel not found")
+    if managed_signup(account):
+        raise HTTPException(409, "Renove a autorização pelo login da Meta")
 
     result = await db.execute(
         select(ChannelCredential).where(

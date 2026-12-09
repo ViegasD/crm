@@ -8,13 +8,14 @@ import json
 import logging
 from time import time
 from typing import Any
+from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 import httpx
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator
 
-from .settings import Config, Identifier, Settings, matches
+from .settings import Binding, Config, Identifier, MetaId, Route, Settings, matches
 from .store import Store
 
 
@@ -51,6 +52,7 @@ class SendRequest(Config):
     request_id: Identifier
     payload: dict[str, Any] = Field(min_length=3)
     automated: bool = False
+    access_token: SecretStr | None = None
 
     @field_validator("payload")
     @classmethod
@@ -69,6 +71,15 @@ class SendRequest(Config):
         return data
 
 
+class SignupBinding(Config):
+    workspace_id: UUID
+    connection_id: UUID
+    app_id: MetaId
+    waba_id: MetaId
+    phone_number_id: MetaId
+    access_token: SecretStr
+
+
 class RouterService:
     def __init__(self, settings, store, transport, now):
         self.settings = settings
@@ -82,11 +93,25 @@ class RouterService:
             transport=self.transport, timeout=seconds, trust_env=False, follow_redirects=False,
         )
 
-    def targets(self, app, waba, value, field):
+    def crm_route(self, db, app, waba, phone):
+        if "crm" not in self.settings.products:
+            return None
+        row = self.store.get_crm_binding(db, self.settings.apps[app].id, phone)
+        if not row or row["waba_id"] != waba:
+            return None
+        return self.crm_route_from_row(app, row)
+
+    @staticmethod
+    def crm_route_from_row(app, row):
+        return Route(app=app, waba_id=row["waba_id"], phone_number_id=row["phone_number_id"], bindings=(Binding(
+            product="crm", workspace_id=row["workspace_id"], connection_id=row["connection_id"], can_send=True,
+        ),))
+
+    def targets(self, db, app, waba, value, field):
         metadata = value.get("metadata")
         phone = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
         if isinstance(phone, str):
-            number = self.settings.by_channel(app, waba, phone)
+            number = self.settings.by_channel(app, waba, phone) or self.crm_route(db, app, waba, phone)
             return (number,) if number else ()
         # Only account lifecycle events are account-scoped. History and messages
         # without a number cannot safely be assigned to a connected workspace.
@@ -153,7 +178,7 @@ class RouterService:
                     if not isinstance(field, str) or field not in SHARED_FIELDS | GUTO_FIELDS:
                         continue
                     value = change["value"]
-                    targets = self.targets(alias, entry["id"], value, field)
+                    targets = self.targets(db, alias, entry["id"], value, field)
                     if not targets:
                         unrouted += 1
                     payload = {"object": body["object"], "entry": [{**entry, "changes": [change]}]}
@@ -171,8 +196,68 @@ class RouterService:
             return JSONResponse(row["response"], status_code=row["http_status"])
         return JSONResponse({"detail": "Aguardando confirmação do WhatsApp"}, status_code=503)
 
+    async def provision_crm(self, body):
+        alias = next((alias for alias, app in self.settings.apps.items() if app.id == body.app_id), None)
+        if not alias or not self.settings.public_base_url:
+            raise HTTPException(503, "Webhook do WhatsApp indisponível")
+        if any(n.app == alias and n.phone_number_id == body.phone_number_id for n in self.settings.numbers):
+            raise HTTPException(409, "Este número já tem um vínculo configurado. Revise o compartilhamento antes de conectar.")
+        callback = f"{self.settings.public_base_url.rstrip('/')}/webhooks/meta/{alias}"
+        verify_token = self.settings.apps[alias].verify_token.get_secret_value()
+        subscription_path = f"{body.waba_id}/subscribed_apps"
+        graph_base = f"https://graph.facebook.com/{self.settings.graph_version}/"
+        headers = {"Authorization": f"Bearer {body.access_token.get_secret_value()}"}
+
+        try:
+            async with self.client(8) as client:
+                async def graph(method, path, **kwargs):
+                    response = await client.request(method, graph_base + path, headers=headers, **kwargs)
+                    response.raise_for_status()
+                    result = response.json()
+                    if not isinstance(result, dict):
+                        raise ValueError
+                    return result
+
+                async def current_callback():
+                    result = await graph("GET", body.phone_number_id, params={"fields": "webhook_configuration"})
+                    routes = result["webhook_configuration"]
+                    if result.get("id") != body.phone_number_id or not isinstance(routes, dict):
+                        raise ValueError
+                    return routes
+
+                routes = await current_callback()
+                if routes.get("phone_number") not in (None, "", callback) or (
+                    not routes.get("phone_number") and routes.get("whatsapp_business_account") not in (None, "", callback)
+                ):
+                    raise HTTPException(409, "Este número já entrega mensagens a outra integração. Revise o vínculo existente.")
+                subscriptions = (await graph("GET", subscription_path))["data"]
+                if not isinstance(subscriptions, list):
+                    raise ValueError
+                subscribed = any(str(item["whatsapp_business_api_data"]["id"]) == body.app_id for item in subscriptions)
+                if not self.store.bind_crm_number(**body.model_dump(mode="json", exclude={"access_token"})):
+                    raise HTTPException(409, "Este número já está vinculado a outro canal do CRM.")
+                if not subscribed and (await graph("POST", subscription_path, json={})).get("success") is not True:
+                    raise ValueError
+                if routes.get("phone_number") != callback:
+                    updated = await graph("POST", body.phone_number_id, json={"webhook_configuration": {
+                        "override_callback_uri": callback, "verify_token": verify_token,
+                    }})
+                    if updated.get("success") is not True or (await current_callback()).get("phone_number") != callback:
+                        raise ValueError
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(502, "A Meta não confirmou a configuração do webhook. Tente conectar novamente.") from None
+
     async def send(self, product, body):
         binding = self.settings.by_binding(product, body.workspace_id, body.connection_id)
+        access_token = binding[0].access_token if binding else None
+        if not binding and product == "crm" and body.access_token:
+            with self.store.transaction() as db:
+                row = self.store.find_crm_binding(db, body.workspace_id, body.connection_id)
+            alias = next((key for key, app in self.settings.apps.items() if row and app.id == row["app_id"]), None)
+            if alias and not self.settings.by_channel(alias, row["waba_id"], row["phone_number_id"]):
+                route = self.crm_route_from_row(alias, row)
+                binding = route, route.bindings[0]
+                access_token = body.access_token
         if not binding:
             raise HTTPException(403, "Number is not granted to this workspace")
         number, grant = binding
@@ -197,7 +282,7 @@ class RouterService:
             async with self.client(12) as client:
                 provider_response = await client.post(
                     graph_url, json=graph_body,
-                    headers={"Authorization": f"Bearer {number.access_token.get_secret_value()}"},
+                    headers={"Authorization": f"Bearer {access_token.get_secret_value()}"},
                 )
             response = provider_response.json()
         except (httpx.HTTPError, ValueError):
@@ -222,6 +307,14 @@ class RouterService:
         envelope = row["envelope"]
         product = row["product"]
         binding = self.settings.by_binding(product, envelope["workspace_id"], envelope["connection_id"])
+        if not binding and product == "crm":
+            with self.store.transaction() as db:
+                app = next((alias for alias, meta in self.settings.apps.items() if meta.id == envelope["app_id"]), None)
+                route = self.crm_route(db, app, envelope["waba_id"], envelope["phone_number_id"]) if app else None
+            if route and (route.bindings[0].workspace_id, route.bindings[0].connection_id) == (
+                envelope["workspace_id"], envelope["connection_id"],
+            ):
+                binding = route, route.bindings[0]
         if not binding or (
             self.settings.apps[binding[0].app].id, binding[0].waba_id, binding[0].phone_number_id,
         ) != (envelope["app_id"], envelope["waba_id"], envelope["phone_number_id"]):
@@ -237,6 +330,8 @@ class RouterService:
             status = 503
         if 200 <= status < 300:
             self.store.finish_delivery(row, self.now(), status)
+        elif status == 403:
+            self.store.finish_delivery(row, self.now(), status, state="revoked")
         else:
             self.store.finish_delivery(row, self.now(), status, retry=True)
 
@@ -333,5 +428,17 @@ def create_app(settings: Settings, store: Store, transport=None, *, now=time, ru
         except ValidationError:
             raise HTTPException(422, "Invalid send request") from None
         return await service.send(product, body)
+
+    @app.post("/internal/v1/crm-bindings")
+    async def provision_crm(request: Request, authorization: str = Header(default="")):
+        product = authenticate(authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else "")
+        if product != "crm":
+            raise HTTPException(403, "CRM service authorization required")
+        try:
+            body = SignupBinding.model_validate_json(await raw_body(request, 16 * 1024))
+        except ValidationError:
+            raise HTTPException(422, "Invalid CRM binding") from None
+        await service.provision_crm(body)
+        return {"active": True}
 
     return app

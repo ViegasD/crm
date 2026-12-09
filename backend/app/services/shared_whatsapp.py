@@ -13,7 +13,8 @@ import httpx
 from sqlalchemy import or_, select
 
 from app.core.database import AsyncSessionLocal
-from app.models.channel import ChannelAccount
+from app.core.encryption import decrypt_payload
+from app.models.channel import ChannelAccount, ChannelCredential
 from app.models.contact import Contact, ContactPhone
 from app.models.conversation import Conversation, Message, MessageIdentity
 from app.models.enums import ChannelAccountStatus, ContactStatus, MessageOrigin, MessageType, SenderType, WhatsAppProvider
@@ -22,6 +23,7 @@ from app.models.enums import ChannelAccountStatus, ContactStatus, MessageOrigin,
 logger = logging.getLogger(__name__)
 IDENTITY_NAMESPACE = UUID("e34b17f4-be14-492f-a786-24199f973a16")
 DELIVERY_ORDER = {"queued": 0, "sent": 1, "failed": 1, "delivered": 2, "read": 3}
+META_SIGNUP_MARKER = "crm:meta-embedded-signup"
 
 
 def enrolled_ids():
@@ -30,7 +32,27 @@ def enrolled_ids():
 
 
 def enrolled(channel):
-    return channel.provider == WhatsAppProvider.meta_cloud and channel.id in enrolled_ids()
+    return channel.provider == WhatsAppProvider.meta_cloud and (
+        managed_signup(channel) or channel.id in enrolled_ids()
+    )
+
+
+def managed_signup(channel):
+    return channel.provider == WhatsAppProvider.meta_cloud and channel.external_account_id == META_SIGNUP_MARKER
+
+
+async def signup_token(db, channel):
+    credential = await db.scalar(select(ChannelCredential).where(
+        ChannelCredential.channel_account_id == channel.id, ChannelCredential.workspace_id == channel.workspace_id,
+        ChannelCredential.credential_type == "meta_cloud",
+    ))
+    try:
+        details = decrypt_payload(credential.encrypted_payload) if credential else {}
+    except (ValueError, TypeError):
+        return None
+    if details.get("app_id") == os.getenv("WHATSAPP_ROUTER_META_APP_ID"):
+        return details.get("access_token")
+    return None
 
 
 def active(channel):
@@ -173,7 +195,7 @@ def broker_config():
 async def send_pending_once(client, now=None):
     ids = enrolled_ids()
     config = broker_config()
-    if not ids or not config:
+    if not config:
         return
     base, token = config
     now = int(time()) if now is None else now
@@ -183,25 +205,30 @@ async def send_pending_once(client, now=None):
             .join(ChannelAccount, ChannelAccount.id == Conversation.channel_account_id)
             .join(Contact, Contact.id == Conversation.contact_id)
             .where(
-            ChannelAccount.id.in_(ids), ChannelAccount.enabled.is_(True),
+            or_(ChannelAccount.id.in_(ids), ChannelAccount.external_account_id == META_SIGNUP_MARKER),
+            ChannelAccount.enabled.is_(True),
             ChannelAccount.status == ChannelAccountStatus.active, ChannelAccount.provider == WhatsAppProvider.meta_cloud,
             ChannelAccount.workspace_id == Message.workspace_id, Conversation.workspace_id == Message.workspace_id,
             Message.metadata_["shared_whatsapp"]["state"].as_string() == "queued",
             or_(Message.metadata_["shared_whatsapp"]["next_attempt"].as_integer().is_(None),
                 Message.metadata_["shared_whatsapp"]["next_attempt"].as_integer() <= now),
         ).order_by(Message.created_at).limit(10))).all()
-    for msg, channel, contact_status in pending:
+        pending = [(msg, channel, status, await signup_token(db, channel) if managed_signup(channel) else None)
+                   for msg, channel, status in pending]
+    for msg, channel, contact_status, provider_token in pending:
         current = msg.metadata_["shared_whatsapp"]
         graph = {"messaging_product": "whatsapp", "type": "text", "to": current["to"], "text": {"body": msg.content}}
         expired = now - int(msg.created_at.timestamp()) >= 86400 * 7
         blocked = contact_status == ContactStatus.blocked
-        status = 410 if expired else 409 if blocked else 503
+        missing_token = managed_signup(channel) and not provider_token
+        status = 410 if expired else 409 if blocked or missing_token else 503
         result = None
-        if not expired and not blocked:
+        if not expired and not blocked and not missing_token:
             try:
                 response = await client.post(base + "/internal/v1/send", json={
                     "workspace_id": str(channel.workspace_id), "connection_id": str(channel.id),
                     "request_id": str(msg.id), "automated": False, "payload": graph,
+                    **({"access_token": provider_token} if provider_token else {}),
                 }, headers={"Authorization": f"Bearer {token}"})
                 status = response.status_code
                 if response.is_success:

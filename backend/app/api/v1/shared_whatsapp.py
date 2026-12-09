@@ -15,7 +15,7 @@ from app.core.encryption import decrypt_payload
 from app.models.channel import ChannelAccount, ChannelCredential
 from app.models.enums import ChannelAccountStatus
 from app.services.message_service import persist_normalized_event
-from app.services.shared_whatsapp import active, apply_status, enrolled, mirror_outbound
+from app.services.shared_whatsapp import active, apply_status, enrolled, managed_signup, mirror_outbound
 from app.websocket.manager import manager
 
 
@@ -46,12 +46,14 @@ async def scoped_channel(db, body, authorization, *, require_active=True):
         raise HTTPException(403, "Unexpected Meta app")
     channel = await db.get(ChannelAccount, body.connection_id, with_for_update=True)
     if (
-        not channel or not enrolled(channel) or (require_active and not active(channel))
+        not channel or not enrolled(channel) or channel.status == ChannelAccountStatus.disconnected
         or (channel.workspace_id, channel.waba_id, channel.phone_number_id) != (
             body.workspace_id, body.waba_id, body.phone_number_id,
         )
     ):
         raise HTTPException(403, "Channel scope mismatch")
+    if require_active and not active(channel):
+        raise HTTPException(503, "Channel is temporarily paused")
     return channel
 
 
@@ -60,6 +62,8 @@ async def activate_binding(
     body: ChannelBinding, db: AsyncSession = Depends(get_db), authorization: str = Header(default=""),
 ):
     channel = await scoped_channel(db, body, authorization, require_active=False)
+    if managed_signup(channel):
+        raise HTTPException(409, "Complete activation through Embedded Signup")
     if active(channel):
         return {"active": True}
     credential = await db.scalar(select(ChannelCredential).where(

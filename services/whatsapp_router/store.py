@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON, Column, Float, Integer, MetaData, String, Table, create_engine, delete,
-    func, or_, select, update,
+    UniqueConstraint, func, or_, select, update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -39,6 +39,15 @@ deliveries = Table(
     Column("lease_token", String(32)),
     Column("last_status", Integer),
 )
+crm_bindings = Table(
+    "router_crm_bindings", metadata,
+    Column("app_id", String(32), primary_key=True),
+    Column("phone_number_id", String(32), primary_key=True),
+    Column("waba_id", String(32), nullable=False),
+    Column("workspace_id", String(36), nullable=False),
+    Column("connection_id", String(36), nullable=False),
+    UniqueConstraint("connection_id"),
+)
 
 
 class Store:
@@ -62,6 +71,22 @@ class Store:
             id=envelope["id"], product=product, envelope=envelope, state="pending", next_attempt=now
         ).on_conflict_do_nothing(index_elements=["id"]))
         return result.rowcount
+
+    def get_crm_binding(self, db, app_id, phone_number_id):
+        return db.execute(select(crm_bindings).where(
+            crm_bindings.c.app_id == app_id, crm_bindings.c.phone_number_id == phone_number_id,
+        )).mappings().one_or_none()
+
+    def find_crm_binding(self, db, workspace_id, connection_id):
+        return db.execute(select(crm_bindings).where(
+            crm_bindings.c.workspace_id == workspace_id, crm_bindings.c.connection_id == connection_id,
+        )).mappings().one_or_none()
+
+    def bind_crm_number(self, **values):
+        with self.transaction() as db:
+            db.execute(self.insert(crm_bindings).values(**values).on_conflict_do_nothing())
+            stored = self.get_crm_binding(db, values["app_id"], values["phone_number_id"])
+            return stored is not None and dict(stored) == values
 
     def reserve(self, **values):
         with self.transaction() as db:
