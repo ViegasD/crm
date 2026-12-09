@@ -61,13 +61,16 @@ class Binding(Config):
     can_send: bool = False
 
 
-class Number(Config):
+class Route(Config):
     app: Identifier
     waba_id: MetaId
     phone_number_id: MetaId
-    access_token: SecretStr
     automation_product: ProductName | None = None
     bindings: tuple[Binding, ...]
+
+
+class Number(Route):
+    access_token: SecretStr
 
 
 class Settings(Config):
@@ -75,6 +78,7 @@ class Settings(Config):
     products: dict[ProductName, Product]
     numbers: tuple[Number, ...]
     graph_version: str = "v26.0"
+    public_base_url: str | None = None
 
     @model_validator(mode="after")
     def check_bindings(self):
@@ -82,6 +86,10 @@ class Settings(Config):
             raise ValueError("Invalid Graph API version")
         if len({app.id for app in self.apps.values()}) != len(self.apps):
             raise ValueError("Repeated Meta app ID")
+        if self.public_base_url:
+            url = urlsplit(self.public_base_url)
+            if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+                raise ValueError("Expected a public HTTPS base URL")
         credentials = [value.get_secret_value() for item in self.products.values() for value in (item.token, item.delivery_token)]
         if len(set(credentials)) != len(credentials):
             raise ValueError("Each product and direction needs its own credential")

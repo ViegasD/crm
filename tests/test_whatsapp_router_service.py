@@ -3,6 +3,7 @@ import hmac
 import json
 from tempfile import TemporaryDirectory
 import unittest
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import httpx
@@ -134,6 +135,26 @@ class RouterServiceTest(unittest.TestCase):
         self.assertEqual(self.send("crm", automated=True).status_code, 403)
         self.assertEqual(self.send("guto", automated=True).status_code, 200)
         self.assertEqual(len(self.provider_requests), 1)
+
+    def test_self_service_does_not_displace_existing_callback(self):
+        settings = Settings.model_validate({**FIXTURE, "public_base_url": "https://router.invalid"})
+
+        def graph(request):
+            self.assertEqual(request.method, "GET")
+            self.assertTrue(request.url.path.endswith("/33"))
+            return httpx.Response(200, json={"id": "33", "webhook_configuration": {
+                "whatsapp_business_account": "https://guto.invalid/existing-integration",
+            }})
+
+        app = create_app(settings, self.store, httpx.MockTransport(graph), run_worker=False)
+        with TestClient(app) as client:
+            args = {"app_id": "11", "phone_number_id": "33", "waba_id": "22", "access_token": "code-token",
+                    "workspace_id": str(uuid4()), "connection_id": str(uuid4())}
+            route = "/internal/v1/crm-bindings"
+            self.assertEqual(client.post(route, json=args, headers={"Authorization": "Bearer local-guto"}).status_code, 403)
+            self.assertEqual(client.post(route, json=args, headers={"Authorization": "Bearer local-crm"}).status_code, 409)
+        with self.store.transaction() as db:
+            self.assertIsNone(self.store.get_crm_binding(db, "11", "33"))
 
     def test_uncertain_send_is_not_repeated_and_signed_status_can_recover_it(self):
         self.timeout_graph = True

@@ -261,34 +261,85 @@ class CRMIntegrationTest(unittest.IsolatedAsyncioTestCase):
             inbox = (await db.scalars(select(Message).where(Message.workspace_id == self.org))).all()
             self.assertCountEqual([msg.content for msg in inbox], ["Olá, preciso de ajuda", "Resposta CRM", "Resposta GUTO"])
 
-    async def test_embedded_signup_confirms_phone_and_leaves_channel_paused(self):
+    async def test_embedded_signup_activates_only_the_authorized_workspace(self):
+        import hashlib
+        import hmac
+        import json
         from unittest.mock import AsyncMock
 
         import httpx
         from sqlalchemy import select
         from app.api.v1 import whatsapp_signup
         from app.core.security import create_access_token
-        from app.models import ChannelAccount, ChannelCredential
+        from app.models import ChannelAccount, ChannelCredential, Conversation, Message
+        from app.services.shared_whatsapp import send_pending_once
+        from services.whatsapp_router.service import create_app
+        from services.whatsapp_router.settings import Settings
+        from services.whatsapp_router.store import Store
 
         redis = AsyncMock()
-        redis.eval.side_effect = [1, 0]
+        redis.eval.side_effect = [1, 1, 0]
         configuration = patch.dict(os.environ, {
             "CRM_META_SIGNUP_ENABLED": "1", "CRM_META_SIGNUP_CONFIG_ID": "44",
             "CRM_META_SIGNUP_APP_SECRET": "fixture-app-secret",
         })
-        def provider(request):
+        callback = None
+        subscribed = False
+        writes = []
+        asked_to_send = []
+
+        async def provider(request):
+            nonlocal callback, subscribed
             path = request.url.path
+            if request.url.host == "crm":
+                return await self.client.post(path, content=request.content, headers={
+                    "Authorization": request.headers["Authorization"], "Content-Type": "application/json",
+                })
             if path.endswith("/oauth/access_token"):
                 return httpx.Response(200, json={"access_token": "synthetic-access"})
             if path.endswith("/debug_token"):
                 return httpx.Response(200, json={"data": {"app_id": "11", "is_valid": True,
                     "scopes": ["whatsapp_business_messaging", "whatsapp_business_management"]}})
-            self.assertTrue(path.endswith("/22/phone_numbers"))
-            return httpx.Response(200, json={"data": [{"id": "32", "verified_name": "Empresa sintética"}]})
+            self.assertEqual(request.headers["Authorization"], "Bearer synthetic-access")
+            if path.endswith("/22/phone_numbers"):
+                return httpx.Response(200, json={"data": [{"id": "32", "verified_name": "Empresa sintética",
+                    "is_on_biz_app": True, "platform_type": "CLOUD_API"}]})
+            if path.endswith("/22/subscribed_apps"):
+                if request.method == "GET":
+                    return httpx.Response(200, json={"data": [{"whatsapp_business_api_data": {"id": "11"}}] if subscribed else []})
+                subscribed = True
+                writes.append("subscribe")
+                return httpx.Response(200, json={"success": True})
+            if path.endswith("/32/messages"):
+                asked_to_send.append(json.loads(request.content)["text"]["body"])
+                return httpx.Response(200, json={"messages": [{"id": "wamid.new-crm-send"}]})
+            self.assertTrue(path.endswith("/32"))
+            if request.method == "GET":
+                return httpx.Response(200, json={"id": "32", "webhook_configuration": {"phone_number": callback}})
+            settings = json.loads(request.content)["webhook_configuration"]
+            self.assertEqual(settings, {"override_callback_uri": "https://router.invalid/webhooks/meta/crm",
+                                        "verify_token": "synthetic-verify"})
+            callback = settings["override_callback_uri"]
+            writes.append("override-phone")
+            raise httpx.ReadTimeout("fixture: Meta accepted the callback before the response was lost", request=request)
+
+        store = Store(f"postgresql+psycopg2://router_fixture@127.0.0.1:{self.pg_port}/postgres")
+        self.addCleanup(store.close)
+        router = create_app(Settings.model_validate({
+            "public_base_url": "https://router.invalid",
+            "apps": {"crm": {"id": "11", "secret": "fixture-app-secret", "verify_token": "synthetic-verify"}},
+            "products": {"crm": {"token": "fixture-crm-to-router", "delivery_token": "fixture-delivery-to-crm",
+                                 "delivery_url": "http://crm/api/v1/internal/whatsapp-shared/deliveries"}},
+            "numbers": [],
+        }), store, httpx.MockTransport(provider), run_worker=False)
 
         verify = whatsapp_signup.verify_meta
         async def verify_fixture(app_id, secret, body):
             return await verify(app_id, secret, body, transport=httpx.MockTransport(provider))
+
+        provision = whatsapp_signup.provision_number
+        async def provision_fixture(account, app_id, token):
+            return await provision(account, app_id, token, transport=httpx.ASGITransport(app=router))
 
         base = f"/api/v1/workspaces/{self.org}/channels/whatsapp-signup"
         headers = {"Authorization": "Bearer " + create_access_token(str(self.user))}
@@ -296,28 +347,57 @@ class CRMIntegrationTest(unittest.IsolatedAsyncioTestCase):
             configuration,
             patch.object(whatsapp_signup, "get_redis", AsyncMock(return_value=redis)),
             patch.object(whatsapp_signup, "verify_meta", side_effect=verify_fixture),
+            patch.object(whatsapp_signup, "provision_number", side_effect=provision_fixture),
         ):
             started = await self.client.post(base + "/start", headers=headers)
             self.assertEqual(started.status_code, 200, started.text)
-            result = {"state": started.json()["state"], "code": "synthetic-code", "waba_id": "22", "phone_number_id": "32"}
+            result = {"state": started.json()["state"], "code": "synthetic-code", "waba_id": "22"}
+            first = await self.client.post(base + "/complete", headers=headers, json=result)
+            self.assertEqual(first.status_code, 503, first.text)
+            async with self.AsyncSessionLocal() as db:
+                pending = await db.scalar(select(ChannelAccount).where(ChannelAccount.phone_number_id == "32"))
+                self.assertFalse(pending.enabled)
+            started = await self.client.post(base + "/start", headers=headers)
+            result["state"] = started.json()["state"]
             completed = await self.client.post(base + "/complete", headers=headers, json=result)
             self.assertEqual(completed.status_code, 200, completed.text)
+            self.assertTrue(completed.json()["enabled"])
+            self.assertEqual(completed.json()["id"], str(pending.id))
             self.assertNotIn("synthetic-access", completed.text)
             replayed = await self.client.post(base + "/complete", headers=headers, json=result)
             self.assertEqual(replayed.status_code, 403)
         async with self.AsyncSessionLocal() as db:
             channel = await db.scalar(select(ChannelAccount).where(ChannelAccount.phone_number_id == "32"))
-            self.assertEqual(channel.status.value, "paused")
-            self.assertFalse(channel.enabled)
+            self.assertEqual(channel.status.value, "active")
             credential = await db.scalar(select(ChannelCredential).where(ChannelCredential.channel_account_id == channel.id))
             self.assertNotIn("synthetic-access", credential.encrypted_payload)
-        route = "/api/v1/internal/whatsapp-shared/activate"
-        binding = {"workspace_id": str(self.org), "connection_id": str(channel.id), "app_id": "11",
-                   "waba_id": "22", "phone_number_id": "32"}
-        auth = {"Authorization": "Bearer fixture-delivery-to-crm"}
-        self.assertEqual((await self.client.post(route, json=binding, headers=auth)).status_code, 403)
-        with patch.dict(os.environ, {"WHATSAPP_ROUTER_CONNECTION_IDS": str(channel.id)}):
-            rejected = await self.client.post(route, json={**binding, "waba_id": "23"}, headers=auth)
-            self.assertEqual(rejected.status_code, 403)
-            activated = await self.client.post(route, json=binding, headers=auth)
-            self.assertEqual(activated.json(), {"active": True})
+        self.assertEqual(writes, ["subscribe", "override-phone"])
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=router), base_url="http://localhost") as client:
+            provider_headers = {"Authorization": "Bearer fixture-crm-to-router"}
+            reassign = await client.post("/internal/v1/crm-bindings", headers=provider_headers, json={
+                "workspace_id": str(self.other), "connection_id": str(uuid4()), "app_id": "11",
+                "waba_id": "22", "phone_number_id": "32", "access_token": "synthetic-access",
+            })
+            self.assertEqual(reassign.status_code, 409)
+            webhook = self.inbound()["payload"]
+            webhook["entry"][0]["id"] = "22"
+            webhook["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"] = "32"
+            raw = json.dumps(webhook).encode()
+            received = await client.post("/webhooks/meta/crm", content=raw, headers={
+                "X-Hub-Signature-256": "sha256=" + hmac.new(b"fixture-app-secret", raw, hashlib.sha256).hexdigest(),
+            })
+            self.assertEqual(received.json(), {"accepted": 1, "unrouted": 0})
+            await router.state.service.tick()
+            async with self.AsyncSessionLocal() as db:
+                thread = await db.scalar(select(Conversation.id).where(Conversation.channel_account_id == channel.id))
+                self.assertIsNotNone(thread)
+            sent = await self.client.post(f"/api/v1/workspaces/{self.org}/conversations/{thread}/messages",
+                json={"content": "Resposta após conectar"}, headers=headers)
+            self.assertEqual(sent.status_code, 201, sent.text)
+            await send_pending_once(client)
+            await router.state.service.tick()
+        self.assertEqual(asked_to_send, ["Resposta após conectar"])
+        async with self.AsyncSessionLocal() as db:
+            message = await db.get(Message, sent.json()["id"])
+            self.assertEqual(message.metadata_["delivery_status"], "sent")

@@ -47,9 +47,9 @@ export function prepareWhatsAppSignup(session: SignupSession) {
 }
 
 export function openWhatsAppSignup(sdk: FacebookSDK, session: SignupSession, signal: AbortSignal) {
-  return new Promise<{ code: string; state: string; waba_id: string; phone_number_id: string }>((resolve, reject) => {
+  return new Promise<{ code: string; state: string; waba_id: string; phone_number_id?: string }>((resolve, reject) => {
     let code: string | undefined;
-    let selection: { waba_id: string; phone_number_id: string } | undefined;
+    let selection: { waba_id: string; phone_number_id?: string } | undefined;
     const cleanup = () => {
       window.clearTimeout(timeout);
       window.removeEventListener("message", receive);
@@ -70,15 +70,17 @@ export function openWhatsAppSignup(sdk: FacebookSDK, session: SignupSession, sig
       if (data?.type !== "WA_EMBEDDED_SIGNUP") return;
       if (data.event === "CANCEL") { cancel(); return; }
       if (data.event === "ERROR") { fail("A Meta não concluiu a conexão. Tente novamente."); return; }
-      if (!["FINISH", "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING", "FINISH_ONLY_WABA"].includes(data.event)) return;
+      if (data.event === "FINISH_ONLY_WABA") { fail("Selecione um número de WhatsApp na Meta para continuar."); return; }
+      const coexistence = data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
+      if (data.event !== "FINISH" && !coexistence) return;
       const waba = data.data?.waba_id;
       const phone = data.data?.phone_number_id;
-      if (typeof waba !== "string" || !/^[0-9]{1,32}$/.test(waba) ||
-          typeof phone !== "string" || !/^[0-9]{1,32}$/.test(phone)) {
+      const identified = typeof phone === "string" && /^[0-9]{1,32}$/.test(phone);
+      if (typeof waba !== "string" || !/^[0-9]{1,32}$/.test(waba) || (!identified && !(coexistence && phone == null))) {
         fail("Selecione um número de WhatsApp na Meta para continuar.");
         return;
       }
-      selection = { waba_id: waba, phone_number_id: phone };
+      selection = { waba_id: waba, phone_number_id: identified ? phone : undefined };
       complete();
     }
     const timeout = window.setTimeout(() => fail("A autorização expirou. Inicie a conexão novamente."), 180000);
@@ -92,7 +94,8 @@ export function openWhatsAppSignup(sdk: FacebookSDK, session: SignupSession, sig
         complete();
       }, {
         config_id: session.configId, state: session.state,
-        response_type: "code", override_default_response_type: true, extras: { setup: {} },
+        response_type: "code", override_default_response_type: true,
+        extras: { setup: {}, featureType: "whatsapp_business_app_onboarding", sessionInfoVersion: "3" },
       });
     } catch {
       fail("Não foi possível abrir a Meta. Confira as permissões de pop-up e tente novamente.");

@@ -1,6 +1,6 @@
 export type ChannelType = "whatsapp" | "instagram" | "facebook" | "telegram" | "sms" | "email" | "live_chat";
 export type WhatsAppProvider = "meta_cloud" | "gupshup" | "evolution_baileys" | "evolution_cloud";
-export type ChannelAccountStatus = "active" | "inactive" | "error" | "pending";
+export type ChannelAccountStatus = "active" | "inactive" | "error" | "pending" | "paused" | "disconnected";
 
 export interface ChannelAccount {
   id: string;

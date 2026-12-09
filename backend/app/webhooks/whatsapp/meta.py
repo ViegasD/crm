@@ -39,6 +39,7 @@ from app.models.channel import ChannelAccount, ChannelCredential
 from app.models.enums import WebhookEventStatus, WhatsAppProvider
 from app.schemas.message import serialize_message_out
 from app.services.message_service import persist_normalized_event
+from app.services.shared_whatsapp import managed_signup
 from app.services.security_audit_service import log_security_event
 from app.services.webhook_event_service import mark_event_status, record_webhook_event
 from app.services.webhook_ops_service import (
@@ -139,6 +140,9 @@ async def receive_event(request: Request, db: Annotated[AsyncSession, Depends(ge
         raise HTTPException(status_code=400, detail="Malformed payload")
 
     account = await _resolve_account(db, phone_number_id)
+    if account and managed_signup(account):
+        # Embedded Signup webhooks belong to the signed, workspace-scoped router.
+        return {"status": "ignored"}
     if not account:
         logger.warning("No channel account found for phone_number_id=%s", phone_number_id)
         await log_security_event(

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import { useAuthStore } from "@/stores/auth-store";
 import { channelsApi } from "@/lib/api";
 import type { ChannelAccount } from "@/types/channel";
@@ -15,6 +16,7 @@ const STATUS_COLORS: Record<string, string> = {
   error: "bg-red-100 text-red-700",
   pending: "bg-yellow-100 text-yellow-700",
 } as const;
+const metaSignupMarker = "crm:meta-embedded-signup";
 
 export function ChannelsTab() {
   const { currentWorkspace } = useAuthStore();
@@ -30,11 +32,14 @@ export function ChannelsTab() {
       .finally(() => setLoading(false));
   }, [currentWorkspace?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function deleteChannel(id: string) {
+  async function deleteChannel(channel: ChannelAccount) {
     if (!currentWorkspace) return;
-    if (!confirm("Remove this channel?")) return;
-    await channelsApi.delete(currentWorkspace.id, id);
-    setChannels((prev) => prev.filter((c) => c.id !== id));
+    const managed = channel.externalAccountId === metaSignupMarker;
+    if (!confirm(managed ? "Desconectar o WhatsApp deste espaço? As conversas salvas continuarão disponíveis." : "Remove this channel?")) return;
+    await channelsApi.delete(currentWorkspace.id, channel.id);
+    setChannels((prev) => managed
+      ? prev.map((item) => item.id === channel.id ? { ...item, enabled: false, status: "disconnected" } : item)
+      : prev.filter((item) => item.id !== channel.id));
   }
 
   return (
@@ -70,11 +75,14 @@ export function ChannelsTab() {
             </div>
             <div className="flex items-center gap-2">
               <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[ch.status ?? "inactive"] ?? STATUS_COLORS.inactive}`}>
-                {ch.status}
+                {ch.status === "disconnected" ? "Desconectado" : ch.status === "paused" ? "Pausado" : ch.status}
               </span>
-              <button onClick={() => deleteChannel(ch.id)} className="text-muted hover:text-danger">
-                <Trash2 className="h-4 w-4" />
-              </button>
+              {ch.status !== "disconnected" && (
+                <button onClick={() => deleteChannel(ch)} className="text-muted hover:text-danger"
+                  aria-label={ch.externalAccountId === metaSignupMarker ? "Desconectar WhatsApp" : "Remove channel"}>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -126,7 +134,7 @@ function WhatsAppSignup({ workspaceId, onAuthorized }: {
         const { data } = await channelsApi.signupComplete(workspaceId, outcome);
         if (signal.aborted) return;
         onAuthorized(data);
-        setMessage("Número autorizado. Aguardando ativação do roteador.");
+        setMessage("WhatsApp conectado a este espaço.");
       } else {
         const { data: session } = await channelsApi.signupStart(workspaceId);
         const sdk = await prepareWhatsAppSignup(session);
@@ -134,8 +142,9 @@ function WhatsAppSignup({ workspaceId, onAuthorized }: {
       }
     } catch (error) {
       if (!signal.aborted) {
-        setMessage(error instanceof Error && error.name !== "AxiosError"
-          ? error.message : "Não foi possível autorizar o número. Inicie a conexão novamente.");
+        const detail: unknown = isAxiosError(error) ? error.response?.data?.detail : undefined;
+        setMessage(typeof detail === "string" ? detail : error instanceof Error && !isAxiosError(error)
+          ? error.message : "Não foi possível conectar o WhatsApp. Tente novamente.");
       }
     } finally {
       if (!signal.aborted) setBusy(false);
