@@ -1,7 +1,11 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError
+from sqlalchemy import select
+from uuid import UUID
 
+from app.core.database import AsyncSessionLocal
 from app.core.security import decode_token
+from app.models.workspace import UserWorkspaceMembership
 from app.websocket.manager import manager
 
 router = APIRouter()
@@ -18,10 +22,21 @@ async def websocket_endpoint(websocket: WebSocket, workspace_id: str):
         payload = decode_token(token)
         if payload.get("type") != "access":
             raise ValueError
+        user_id = UUID(str(payload.get("sub")))
+        workspace_uuid = UUID(workspace_id)
     except (JWTError, ValueError):
         await websocket.close(code=4001)
         return
 
+    async with AsyncSessionLocal() as db:
+        membership = await db.scalar(select(UserWorkspaceMembership.id).where(
+            UserWorkspaceMembership.workspace_id == workspace_uuid,
+            UserWorkspaceMembership.user_id == user_id,
+        ))
+    if membership is None:
+        await websocket.close(code=4003)
+        return
+    workspace_id = str(workspace_uuid)
     await manager.connect(workspace_id, websocket)
     try:
         while True:

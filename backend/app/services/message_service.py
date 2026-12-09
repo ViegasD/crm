@@ -156,6 +156,8 @@ async def persist_normalized_event(
     db: AsyncSession,
     channel_account: ChannelAccount,
     event: NormalizedEvent,
+    *,
+    automation_allowed: bool = True,
 ) -> Message | None:
     if event.event_type != "message.received" or event.direction != "inbound":
         return None
@@ -204,9 +206,14 @@ async def persist_normalized_event(
             )
         )
 
-        from app.services.flow_executor import run_message_received_flows
-
-        await run_message_received_flows(db, conversation, msg)
+        if automation_allowed:
+            try:
+                from app.services.flow_executor import run_message_received_flows
+            except ModuleNotFoundError as error:
+                if error.name != "app.services.flow_executor":
+                    raise
+            else:
+                await run_message_received_flows(db, conversation, msg)
     return msg
 
 

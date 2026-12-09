@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,13 +17,16 @@ from app.api.v1 import (
     media,
     messages,
     sectors,
+    shared_whatsapp,
     sla,
     users,
     webhook_events,
     webhook_ops,
+    whatsapp_signup,
     workspaces,
 )
 from app.core.redis import close_redis, get_redis
+from app.services.shared_whatsapp import enrolled_ids, run_sender
 from app.webhooks.whatsapp import evolution as evolution_webhook
 from app.webhooks.whatsapp import meta as meta_webhook
 from app.websocket.handlers import router as ws_router
@@ -32,9 +36,15 @@ from app.websocket.handlers import router as ws_router
 async def lifespan(app: FastAPI):
     # startup
     await get_redis()
-    yield
-    # shutdown
-    await close_redis()
+    sender = asyncio.create_task(run_sender()) if enrolled_ids() else None
+    try:
+        yield
+    finally:
+        if sender:
+            sender.cancel()
+            with suppress(asyncio.CancelledError):
+                await sender
+        await close_redis()
 
 
 app = FastAPI(title="CRM API", version="0.1.0", lifespan=lifespan)
@@ -55,9 +65,11 @@ app.include_router(users.router, prefix="/api/v1")
 app.include_router(workspaces.router, prefix="/api/v1")
 app.include_router(sectors.router, prefix="/api/v1")
 app.include_router(channel_accounts.router, prefix="/api/v1")
+app.include_router(whatsapp_signup.router, prefix="/api/v1")
 app.include_router(contacts.router, prefix="/api/v1")
 app.include_router(conversations.router, prefix="/api/v1")
 app.include_router(messages.router, prefix="/api/v1")
+app.include_router(shared_whatsapp.router, prefix="/api/v1")
 app.include_router(labels.router, prefix="/api/v1")
 app.include_router(canned_responses.router, prefix="/api/v1")
 app.include_router(macros.router, prefix="/api/v1")

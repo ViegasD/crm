@@ -108,6 +108,10 @@ export const sectorsApi = {
 // ─── Channel Accounts ─────────────────────────────────────────────────────────
 export const channelsApi = {
   list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/channels`),
+  signupAvailability: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/availability`),
+  signupStart: (wsId: string) => api.post(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/start`),
+  signupComplete: (wsId: string, result: { state: string; code: string; waba_id: string; phone_number_id: string }) =>
+    api.post(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/complete`, result),
   create: (wsId: string, data: Record<string, unknown>) =>
     api.post(`/api/v1/workspaces/${wsId}/channels`, data),
   update: (wsId: string, channelId: string, data: Record<string, unknown>) =>
@@ -171,10 +175,14 @@ export const conversationsApi = {
 
 // ─── Messages ─────────────────────────────────────────────────────────────────
 export const messagesApi = {
+  get: (wsId: string, convId: string, messageId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages/${messageId}`),
   list: (wsId: string, convId: string, params?: { page?: number; page_size?: number }) =>
     api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages`, { params }),
   send: (wsId: string, convId: string, data: { content?: string; type?: string; attachments?: unknown[]; is_note?: boolean }) =>
-    api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages`, data),
+    api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages`, data, {
+      headers: { "Idempotency-Key": globalThis.crypto?.randomUUID?.() },
+    }),
   markRead: (wsId: string, convId: string) =>
     api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages/read`),
 };

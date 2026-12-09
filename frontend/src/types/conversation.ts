@@ -67,6 +67,8 @@ export interface Message {
   senderId?: string;
   senderName?: string;
   origin?: string;
+  sharedWhatsappOrigin?: "guto" | "phone";
+  providerStatus?: "queued" | "sent" | "delivered" | "read" | "failed" | "unknown";
   content?: string;
   type: MessageType;
   attachments: Attachment[];

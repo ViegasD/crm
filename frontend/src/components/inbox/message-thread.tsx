@@ -43,6 +43,11 @@ export function MessageThread({ workspaceId, conversationId }: Props) {
   );
 }
 
+const deliveryLabel = {
+  queued: "Na fila", sent: "Enviada", delivered: "Entregue",
+  read: "Lida", failed: "Falha no envio", unknown: "Envio sem confirmação",
+};
+
 function MessageBubble({ msg }: { msg: Message }) {
   const isAgent = msg.senderType === "agent";
   const isNote = msg.type === "internal_note";
@@ -76,7 +81,10 @@ function MessageBubble({ msg }: { msg: Message }) {
             <AttachmentPreview key={i} attachment={att} />
           ))}
         </div>
-        <span className="text-[10px] text-muted px-1">
+        <span className="flex flex-wrap gap-x-2 text-[10px] text-muted px-1">
+          {msg.sharedWhatsappOrigin === "guto" && <span>Via GUTO</span>}
+          {msg.sharedWhatsappOrigin === "phone" && <span>Via WhatsApp Business</span>}
+          {msg.providerStatus && <span>{deliveryLabel[msg.providerStatus]}</span>}
           {format(new Date(msg.createdAt), "HH:mm")}
         </span>
       </div>

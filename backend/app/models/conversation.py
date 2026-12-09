@@ -102,6 +102,14 @@ class Message(Base, TimestampMixin):
         back_populates="message", cascade="all, delete-orphan"
     )
 
+    @property
+    def shared_whatsapp_origin(self) -> str | None:
+        return (self.metadata_ or {}).get("shared_whatsapp_origin")
+
+    @property
+    def provider_status(self) -> str | None:
+        return (self.metadata_ or {}).get("delivery_status")
+
 
 class MessageIdentity(Base, TimestampMixin):
     __tablename__ = "message_identities"

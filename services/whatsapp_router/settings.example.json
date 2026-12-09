@@ -1,0 +1,44 @@
+{
+  "apps": {
+    "pilot": {
+      "id": "11",
+      "secret": "synthetic-meta-secret",
+      "verify_token": "synthetic-verification-token"
+    }
+  },
+  "products": {
+    "guto": {
+      "token": "synthetic-guto-outbound",
+      "delivery_url": "http://app:8000/api/v1/internal/whatsapp-shared/deliveries",
+      "delivery_token": "synthetic-guto-inbound"
+    },
+    "crm": {
+      "token": "synthetic-crm-outbound",
+      "delivery_url": "https://crm.example.invalid/api/v1/internal/whatsapp-shared/deliveries",
+      "delivery_token": "synthetic-crm-inbound"
+    }
+  },
+  "numbers": [
+    {
+      "app": "pilot",
+      "waba_id": "21",
+      "phone_number_id": "31",
+      "access_token": "synthetic-graph-token",
+      "automation_product": "guto",
+      "bindings": [
+        {
+          "product": "guto",
+          "workspace_id": "17",
+          "connection_id": "11111111-1111-4111-8111-111111111111",
+          "can_send": true
+        },
+        {
+          "product": "crm",
+          "workspace_id": "22222222-2222-4222-8222-222222222222",
+          "connection_id": "33333333-3333-4333-8333-333333333333",
+          "can_send": true
+        }
+      ]
+    }
+  ]
+}

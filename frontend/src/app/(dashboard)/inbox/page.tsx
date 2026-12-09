@@ -15,16 +15,17 @@ export default function InboxPage() {
   useEffect(() => {
     if (!currentWorkspace || !accessToken) return;
     const socket = new WorkspaceSocket(currentWorkspace.id, accessToken);
+    let active = true;
     socket.connect();
 
     const unsub = socket.on(async (event) => {
       if (event.type === "message.new") {
         const convId = event.conversation_id as string;
-        // Fetch the new message
+        const messageId = event.message_id as string;
         try {
-          const r = await messagesApi.list(currentWorkspace.id, convId, { page_size: 1 });
-          const msgs = (r.data.items ?? []) as Message[];
-          if (msgs.length > 0) appendMessage(msgs[0]);
+          if (!messageId) return;
+          const r = await messagesApi.get(currentWorkspace.id, convId, messageId);
+          if (active) appendMessage(r.data as Message);
         } catch { /* ignore */ }
       }
       if (event.type === "conversation.updated") {
@@ -37,6 +38,7 @@ export default function InboxPage() {
     });
 
     return () => {
+      active = false;
       unsub();
       socket.disconnect();
     };

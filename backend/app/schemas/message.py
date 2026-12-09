@@ -28,6 +28,8 @@ class MessageOut(BaseModel):
     type: MessageType
     attachments: list[dict]
     is_read: bool
+    shared_whatsapp_origin: str | None = None
+    provider_status: str | None = None
     created_at: datetime
 
 
