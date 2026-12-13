@@ -5,24 +5,40 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
+    assist,
+    assist_media,
     auth,
     canned_responses,
+    campaigns,
     catalog,
     channel_accounts,
+    commercial,
     contacts,
+    contact_identity,
     conversation_policies,
+    customer_billing,
     conversations,
     flows,
     labels,
     macros,
     media,
     messages,
+    meta_social,
+    operational_notifications,
     sectors,
     shared_whatsapp,
     sla,
     users,
     public,
+    privacy,
+    reports,
+    reputation,
+    service_operations,
     stage9_extras,
+    telegram,
+    two_factor,
+    webchat,
+    webchat_continuity,
     webhook_events,
     webhook_ops,
     whatsapp_signup,
@@ -30,24 +46,32 @@ from app.api.v1 import (
 )
 from app.core.config import settings
 from app.core.redis import close_redis, get_redis
-from app.services.shared_whatsapp import enrolled_ids, run_sender
+from app.services.invoice_cadence import run_scheduler
+from app.services.privacy_attachments import run_purges
+from app.services.shared_whatsapp import broker_config, run_sender
+from app.services.social_media import run_downloads
 from app.webhooks.whatsapp import evolution as evolution_webhook
 from app.webhooks.whatsapp import meta as meta_webhook
 from app.websocket.handlers import router as ws_router
+from app.websocket.relay import run_event_relay
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # startup
     await get_redis()
-    sender = asyncio.create_task(run_sender()) if enrolled_ids() else None
+    workers = [asyncio.create_task(run_downloads()), asyncio.create_task(run_purges()),
+               asyncio.create_task(run_event_relay())]
+    if broker_config():
+        workers.extend((asyncio.create_task(run_sender()), asyncio.create_task(run_scheduler())))
     try:
         yield
     finally:
-        if sender:
-            sender.cancel()
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
             with suppress(asyncio.CancelledError):
-                await sender
+                await worker
         await close_redis()
 
 
@@ -66,6 +90,7 @@ app.add_middleware(
 
 # ── Auth / User
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(two_factor.router, prefix="/api/v1")
 app.include_router(users.router, prefix="/api/v1")
 
 # ── Workspaces & sub-resources
@@ -74,6 +99,21 @@ app.include_router(sectors.router, prefix="/api/v1")
 app.include_router(channel_accounts.router, prefix="/api/v1")
 app.include_router(whatsapp_signup.router, prefix="/api/v1")
 app.include_router(contacts.router, prefix="/api/v1")
+app.include_router(contact_identity.router, prefix="/api/v1")
+app.include_router(commercial.router, prefix="/api/v1")
+app.include_router(campaigns.router, prefix="/api/v1")
+app.include_router(assist.router, prefix="/api/v1")
+app.include_router(assist_media.router, prefix="/api/v1")
+app.include_router(privacy.router, prefix="/api/v1")
+app.include_router(customer_billing.router, prefix="/api/v1")
+app.include_router(customer_billing.webhook_router, prefix="/api/v1")
+app.include_router(webchat.router, prefix="/api/v1")
+app.include_router(telegram.router, prefix="/api/v1")
+app.include_router(meta_social.router, prefix="/api/v1")
+app.include_router(operational_notifications.router, prefix="/api/v1")
+app.include_router(reputation.router, prefix="/api/v1")
+app.include_router(service_operations.router, prefix="/api/v1")
+app.include_router(webchat_continuity.router, prefix="/api/v1")
 app.include_router(conversations.router, prefix="/api/v1")
 app.include_router(conversation_policies.router, prefix="/api/v1")
 app.include_router(messages.router, prefix="/api/v1")
@@ -87,6 +127,7 @@ app.include_router(webhook_ops.router, prefix="/api/v1")
 app.include_router(stage9_extras.router, prefix="/api/v1")
 app.include_router(public.router, prefix="/api/v1")
 app.include_router(flows.router, prefix="/api/v1")
+app.include_router(reports.router, prefix="/api/v1")
 app.include_router(sla.router, prefix="/api/v1")
 
 # ── Media

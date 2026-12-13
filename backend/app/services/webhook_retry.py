@@ -23,6 +23,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.channel import ChannelAccount
 from app.models.enums import WebhookEventStatus, WhatsAppProvider
 from app.models.webhook import WebhookEvent
+from app.websocket.events import MessageChange, notify
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,6 @@ async def reprocess_event(event_id: UUID) -> tuple[bool, str | None]:
         record_circuit_failure,
         record_circuit_success,
     )
-    from app.websocket.manager import manager
 
     started = time.perf_counter()
     async with AsyncSessionLocal() as db:
@@ -135,14 +135,10 @@ async def reprocess_event(event_id: UUID) -> tuple[bool, str | None]:
                 ne.channel_account_id = str(account.id)
                 msg = await persist_normalized_event(db, account, ne)
                 if msg:
-                    await manager.broadcast(
-                        str(account.workspace_id),
-                        {
-                            "type": "message.new",
-                            "conversation_id": str(msg.conversation_id),
-                            "message_id": str(msg.id),
-                        },
-                    )
+                    await db.execute(notify(MessageChange(
+                        type="message.updated" if ne.event_type == "message.status" else "message.new",
+                        workspace_id=msg.workspace_id, conversation_id=msg.conversation_id, message_id=msg.id,
+                    )))
             await db.commit()
         except Exception as exc:  # noqa: BLE001
             latency = int((time.perf_counter() - started) * 1000)

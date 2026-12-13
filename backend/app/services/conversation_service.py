@@ -7,18 +7,59 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.catalog import ConversationSnooze, MentionInbox
 from app.models.contact import Contact, ContactPhone
-from app.models.conversation import Conversation, ConversationEvent, ConversationLabel, Message
+from app.models.conversation import Conversation, ConversationEvent, ConversationLabel, ConversationParticipant, Message
 from app.models.enums import ConvEventType, ConversationStatus
+from app.models.workspace import UserWorkspaceMembership
 from app.schemas.conversation import ConversationListFilters, ConversationTransfer, ConversationUpdate
 
 
 async def get_conversation_or_404(
-    db: AsyncSession, workspace_id: UUID, conversation_id: UUID
+    db: AsyncSession, workspace_id: UUID, conversation_id: UUID, *, lock: bool = False,
 ) -> Conversation:
-    conv = await db.get(Conversation, conversation_id)
-    if not conv or conv.workspace_id != workspace_id:
+    query = select(Conversation).where(Conversation.id == conversation_id, Conversation.workspace_id == workspace_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    conv = await db.scalar(query)
+    if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     return conv
+
+
+async def get_visible_conversation_or_404(
+    db: AsyncSession, workspace_id: UUID, conversation_id: UUID, user_id: UUID, *, lock: bool = False,
+) -> Conversation:
+    conv = await get_conversation_or_404(db, workspace_id, conversation_id, lock=lock)
+    if conv.is_private and conv.assignee_id != user_id:
+        participant_id = await db.scalar(select(ConversationParticipant.id).where(
+            ConversationParticipant.workspace_id == workspace_id,
+            ConversationParticipant.conversation_id == conversation_id,
+            ConversationParticipant.user_id == user_id,
+        ))
+        if participant_id is None:
+            raise HTTPException(404, "Conversation not found")
+    return conv
+
+
+def conversation_visible_to(user_id: UUID):
+    participating = select(ConversationParticipant.id).where(
+        ConversationParticipant.workspace_id == Conversation.workspace_id,
+        ConversationParticipant.conversation_id == Conversation.id,
+        ConversationParticipant.user_id == user_id,
+    ).exists()
+    return or_(Conversation.is_private.is_(False), Conversation.assignee_id == user_id, participating)
+
+
+async def validate_assignment_recipient(
+    db: AsyncSession, workspace_id: UUID, user_id: UUID | None,
+) -> None:
+    if user_id is None:
+        return
+    member_id = await db.scalar(select(UserWorkspaceMembership.id).where(
+        UserWorkspaceMembership.workspace_id == workspace_id,
+        UserWorkspaceMembership.user_id == user_id,
+    ))
+    if member_id is None:
+        raise HTTPException(400, "Assignee must be a member of this workspace")
 
 
 async def list_conversations(
@@ -101,18 +142,7 @@ async def list_conversations(
 
     # Hide private conversations unless assignee/participant
     if current_user is not None:
-        from app.models.conversation import ConversationParticipant
-
-        q = q.where(
-            (Conversation.is_private.is_(False))
-            | (Conversation.assignee_id == current_user.id)
-            | Conversation.id.in_(
-                select(ConversationParticipant.conversation_id).where(
-                    ConversationParticipant.workspace_id == workspace_id,
-                    ConversationParticipant.user_id == current_user.id,
-                )
-            )
-        )
+        q = q.where(conversation_visible_to(current_user.id))
 
     count_q = select(func.count()).select_from(q.subquery())
     total = (await db.execute(count_q)).scalar_one()
@@ -130,9 +160,10 @@ async def update_conversation(
     body: ConversationUpdate,
     actor_id: UUID,
 ) -> Conversation:
-    conv = await get_conversation_or_404(db, workspace_id, conversation_id)
+    conv = await get_visible_conversation_or_404(db, workspace_id, conversation_id, actor_id, lock=True)
 
-    if "assignee_id" in body.model_fields_set:
+    if "assignee_id" in body.model_fields_set and conv.assignee_id != body.assignee_id:
+        await validate_assignment_recipient(db, workspace_id, body.assignee_id)
         old_assignee = conv.assignee_id
         conv.assignee_id = body.assignee_id
         from app.services.sla_service import record_manual_assignment
@@ -167,7 +198,7 @@ async def update_conversation(
     if "resolve_note" in body.model_fields_set:
         conv.resolve_note = body.resolve_note
 
-    if "status" in body.model_fields_set and body.status is not None:
+    if "status" in body.model_fields_set and body.status is not None and conv.status != body.status:
         conv.status = body.status
         if body.status == ConversationStatus.resolved:
             conv.resolved_at = datetime.now(timezone.utc)
@@ -185,12 +216,14 @@ async def update_conversation(
                     "note": body.resolve_note,
                 },
             ))
-            # Fire CSAT dispatch + external webhook (best-effort, own session)
+            if body.send_csat:
+                from app.services.csat_service import queue_survey
+
+                await queue_survey(db, conv, actor_id)
+            # External subscribers use their own session.
             try:
-                from app.services.csat_service import dispatch_csat
                 from app.services.external_webhooks import emit_event
 
-                await dispatch_csat(workspace_id, conv.id)
                 await emit_event(
                     workspace_id,
                     "conversation.resolved",
@@ -228,11 +261,12 @@ async def transfer_conversation(
     body: ConversationTransfer,
     actor_id: UUID,
 ) -> Conversation:
-    conv = await get_conversation_or_404(db, workspace_id, conversation_id)
+    conv = await get_visible_conversation_or_404(db, workspace_id, conversation_id, actor_id, lock=True)
     old_assignee = conv.assignee_id
     old_sector = conv.sector_id
 
     if "assignee_id" in body.model_fields_set:
+        await validate_assignment_recipient(db, workspace_id, body.assignee_id)
         conv.assignee_id = body.assignee_id
         from app.services.sla_service import record_manual_assignment
 

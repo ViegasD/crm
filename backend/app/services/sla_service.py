@@ -5,7 +5,8 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update as sa_update
+from fastapi import HTTPException
+from sqlalchemy import func, inspect, select, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.catalog import ConversationSnooze
@@ -34,6 +35,8 @@ from app.models.sla import (
 )
 from app.models.stage9_extras import BusinessHoliday
 from app.models.workspace import Sector, SectorMember, User, UserWorkspaceMembership
+from app.services.conversation_service import conversation_visible_to
+from app.services.operational_notifications import stage_assignment_notification
 from app.websocket.manager import manager
 
 ASSIGNABLE_STATUSES = {"online"}
@@ -293,6 +296,16 @@ async def assign_conversation_if_needed(
     assigned_by: UUID | None = None,
     exclude_user_id: UUID | None = None,
 ) -> tuple[Conversation, bool, str | None]:
+    if assigned_by is not None:
+        visible_id = await db.scalar(
+            select(Conversation.id).where(
+                Conversation.id == conversation.id,
+                Conversation.workspace_id == conversation.workspace_id,
+                conversation_visible_to(assigned_by),
+            ).with_for_update(of=Conversation)
+        )
+        if visible_id is None:
+            raise HTTPException(404, "Conversation not found")
     if conversation.assignee_id:
         return conversation, False, "already_assigned"
 
@@ -316,19 +329,18 @@ async def assign_conversation_if_needed(
         return conversation, False, "already_claimed"
 
     await db.refresh(conversation)
-    now = _now()
-    db.add(
-        ConversationAssignment(
-            workspace_id=conversation.workspace_id,
-            conversation_id=conversation.id,
-            user_id=user.id,
-            sector_id=conversation.sector_id,
-            assigned_by=assigned_by,
-            assigned_at=now,
-            method=method,
-            reason=reason,
-        )
+    assignment = ConversationAssignment(
+        workspace_id=conversation.workspace_id,
+        conversation_id=conversation.id,
+        user_id=user.id,
+        sector_id=conversation.sector_id,
+        assigned_by=assigned_by,
+        assigned_at=_now(),
+        method=method,
+        reason=reason,
     )
+    db.add(assignment)
+    await stage_assignment_notification(db, assignment)
     db.add(
         ConversationEvent(
             workspace_id=conversation.workspace_id,
@@ -340,15 +352,16 @@ async def assign_conversation_if_needed(
         )
     )
     await db.flush()
-    await _broadcast(
-        conversation.workspace_id,
-        {
-            "type": "conversation.assigned",
-            "conversation_id": str(conversation.id),
-            "assignee_id": str(user.id),
-            "method": method,
-        },
-    )
+    if not conversation.is_private:
+        await _broadcast(
+            conversation.workspace_id,
+            {
+                "type": "conversation.assigned",
+                "conversation_id": str(conversation.id),
+                "assignee_id": str(user.id),
+                "method": method,
+            },
+        )
     return conversation, True, reason
 
 
@@ -361,6 +374,9 @@ async def record_manual_assignment(
     reason: str | None = None,
 ) -> None:
     now = _now()
+    # Manual callers hold the conversation lock and set the new assignee before
+    # invoking this function. Compare before a flush clears the ORM history.
+    changed = inspect(conversation).attrs.assignee_id.history.has_changes()
     await db.execute(
         sa_update(ConversationAssignment)
         .where(
@@ -371,18 +387,19 @@ async def record_manual_assignment(
         .execution_options(synchronize_session=False)
     )
     if user_id:
-        db.add(
-            ConversationAssignment(
-                workspace_id=conversation.workspace_id,
-                conversation_id=conversation.id,
-                user_id=user_id,
-                sector_id=conversation.sector_id,
-                assigned_by=assigned_by,
-                assigned_at=now,
-                method=method,
-                reason=reason,
-            )
+        assignment = ConversationAssignment(
+            workspace_id=conversation.workspace_id,
+            conversation_id=conversation.id,
+            user_id=user_id,
+            sector_id=conversation.sector_id,
+            assigned_by=assigned_by,
+            assigned_at=now,
+            method=method,
+            reason=reason,
         )
+        db.add(assignment)
+        if changed:
+            await stage_assignment_notification(db, assignment)
 
 
 async def set_agent_status(

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
@@ -40,11 +41,19 @@ class MigrationUpgradeTests(unittest.TestCase):
         self.admin.dispose()
 
     def assert_current_schema(self):
+        head = ScriptDirectory.from_config(self.config).get_current_head()
         with self.engine.connect() as conn:
-            self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all(), ["202611110001"])
+            self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all(), [head])
             conn.execute(text("SELECT 'sticker'::messagetype, 'dead_letter'::webhookeventstatus"))
-        columns = {c["name"] for c in inspect(self.engine).get_columns("webhook_events")}
+        schema = inspect(self.engine)
+        columns = {c["name"] for c in schema.get_columns("webhook_events")}
         self.assertTrue({"raw_payload", "updated_at", "signature_hash", "attempts", "headers"} <= columns)
+        self.assertTrue({"social_media_downloads", "contact_identity_links", "webchat_device_handoffs",
+                         "invoice_flow_permissions", "document_requests", "service_booking_slots",
+                         "service_booking_requests", "reputation_reclame_aqui_companies",
+                         "privacy_attachment_purges", "erp_service_links", "reputation_moderation_requests",
+                         "privacy_restore_file_blocks"} <= set(schema.get_table_names()))
+        self.assertIn("has_evidence", {c["name"] for c in schema.get_columns("reputation_moderation_requests")})
 
     def seed_webhook(self, column):
         self.event_id = uuid4()
@@ -83,6 +92,11 @@ class MigrationUpgradeTests(unittest.TestCase):
 
     def test_qa_history_upgrades_and_preserves_payload(self):
         command.upgrade(self.config, "202605250001")
+        tables = set(inspect(self.engine).get_table_names())
+        self.assertFalse({"social_media_downloads", "contact_identity_links", "webchat_device_handoffs",
+                          "invoice_flow_permissions", "document_requests", "service_booking_slots",
+                          "service_booking_requests", "reputation_reclame_aqui_companies",
+                          "privacy_attachment_purges"} & tables)
         # Upstream's historical model called this column payload; create_all
         # imports today's models, so restore the actual upstream column shape.
         with self.engine.begin() as conn:

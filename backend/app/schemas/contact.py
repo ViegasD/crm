@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 
 from app.models.enums import ContactStatus, ContactType
 
@@ -42,6 +42,13 @@ class ContactCreate(BaseModel):
     integration_id: str | None = None
     phones: list[ContactPhoneIn] = []
     emails: list[ContactEmailIn] = []
+
+    @field_validator("integration_id")
+    @classmethod
+    def reserve_channel_identities(cls, identity: str | None) -> str | None:
+        if identity and identity.strip().casefold().startswith(("telegram:", "meta-social:")):
+            raise ValueError("Essa identidade é atribuída pelo conector de atendimento.")
+        return identity
 
 
 class ContactUpdate(BaseModel):

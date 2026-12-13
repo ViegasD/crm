@@ -5,7 +5,7 @@ import { Activity, AlertTriangle, RefreshCw, ShieldAlert, Users } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/form";
 import { slaApi } from "@/lib/api";
-import { WorkspaceSocket, type WsEvent } from "@/lib/websocket";
+import { subscribeWorkspaceEvents } from "@/lib/websocket";
 import { useAuthStore } from "@/stores/auth-store";
 import type { AgentPresence, SupervisorOverview } from "@/types/sla";
 
@@ -32,9 +32,9 @@ export default function SupervisorPage() {
   useEffect(() => {
     refresh();
     if (!currentWorkspace || !accessToken) return;
-    const socket = new WorkspaceSocket(currentWorkspace.id, accessToken);
-    const off = socket.on((event: WsEvent) => {
+    const off = subscribeWorkspaceEvents(currentWorkspace.id, accessToken, (event) => {
       if (
+        event.type === "workspace.resync" ||
         event.type === "agent.status.updated" ||
         event.type === "conversation.assigned" ||
         event.type === "conversation.updated" ||
@@ -45,11 +45,9 @@ export default function SupervisorPage() {
         refresh();
       }
     });
-    socket.connect();
     const timer = window.setInterval(refresh, 20_000);
     return () => {
       off();
-      socket.disconnect();
       window.clearInterval(timer);
     };
   }, [currentWorkspace?.id, accessToken]); // eslint-disable-line react-hooks/exhaustive-deps

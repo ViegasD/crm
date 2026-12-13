@@ -19,22 +19,25 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable
 from uuid import UUID
 
-from sqlalchemy import and_, desc, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.channel import ChannelAccount
+from app.models.contact import ContactPhone
 from app.models.conversation import (
     Conversation,
     ConversationEvent,
+    ConversationParticipant,
     ConversationPolicy,
     Message,
 )
 from app.models.enums import (
     ConversationStatus,
     ConvEventType,
-    MessageOrigin,
     ReopenMode,
     SenderType,
 )
+from app.schemas.message import serialize_message_out
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +113,7 @@ async def resolve_inbound_conversation(
     contact_id: UUID,
     channel_account_id: UUID,
     sector_id_hint: UUID | None = None,
+    group_jid: str | None = None,
     now: datetime | None = None,
 ) -> InboundResolution:
     """Return the conversation that an inbound message should belong to.
@@ -128,6 +132,26 @@ async def resolve_inbound_conversation(
     Callers must commit the session themselves.
     """
     now = now or datetime.now(timezone.utc)
+    recorded_group = Conversation.channel_meta["group_jid"].astext
+    if group_jid:
+        addresses = set(await db.scalars(select(ContactPhone.phone).where(
+            ContactPhone.workspace_id == workspace_id, ContactPhone.contact_id == contact_id,
+        )))
+        group_scope = recorded_group == group_jid
+        if addresses == {group_jid}:
+            conflicting_evidence = select(Message.id).where(
+                Message.conversation_id == Conversation.id,
+                Message.workspace_id == workspace_id,
+                Message.metadata_["group_jid"].astext.is_not(None),
+                Message.metadata_["group_jid"].astext != group_jid,
+            ).exists()
+            group_scope = or_(group_scope, and_(recorded_group.is_(None), ~conflicting_evidence))
+    else:
+        group_scope = and_(recorded_group.is_(None), Conversation.channel_meta["is_group"].astext.is_distinct_from("true"))
+
+    def remember_group(conversation):
+        if group_jid and (conversation.channel_meta or {}).get("group_jid") != group_jid:
+            conversation.channel_meta = {**(conversation.channel_meta or {}), "is_group": True, "group_jid": group_jid}
 
     # 1. Look for an already-open conversation on this channel
     open_conv = (
@@ -137,10 +161,12 @@ async def resolve_inbound_conversation(
                 Conversation.contact_id == contact_id,
                 Conversation.channel_account_id == channel_account_id,
                 Conversation.status != ConversationStatus.resolved,
+                group_scope,
             ).order_by(desc(Conversation.updated_at)).limit(1)
         )
     ).scalar_one_or_none()
     if open_conv:
+        remember_group(open_conv)
         return InboundResolution(conversation=open_conv, action="existing")
 
     # 2. Look for the most recent resolved conversation
@@ -151,6 +177,7 @@ async def resolve_inbound_conversation(
                 Conversation.contact_id == contact_id,
                 Conversation.channel_account_id == channel_account_id,
                 Conversation.status == ConversationStatus.resolved,
+                group_scope,
             ).order_by(desc(Conversation.resolved_at)).limit(1)
         )
     ).scalar_one_or_none()
@@ -171,6 +198,7 @@ async def resolve_inbound_conversation(
                     should_reopen = True
 
         if should_reopen:
+            remember_group(last_resolved)
             last_resolved.status = ConversationStatus.open
             last_resolved.resolved_at = None
             db.add(
@@ -203,6 +231,7 @@ async def resolve_inbound_conversation(
         ),
         status=ConversationStatus.open,
     )
+    remember_group(new_conv)
     db.add(new_conv)
     await db.flush()
 
@@ -243,6 +272,7 @@ async def get_contact_timeline(
     *,
     workspace_id: UUID,
     contact_id: UUID,
+    visibility_user_id: UUID,
     channel_account_id: UUID | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
@@ -275,21 +305,40 @@ async def get_contact_timeline(
           ]
         }
     """
-    q = select(Conversation).where(
+    from app.services.contact_identity import verified_contacts
+
+    contact_ids = await verified_contacts(db, workspace_id, contact_id)
+    q = select(Conversation, ChannelAccount.channel_type).join(ChannelAccount, and_(
+        ChannelAccount.id == Conversation.channel_account_id, ChannelAccount.workspace_id == Conversation.workspace_id,
+    )).where(
         Conversation.workspace_id == workspace_id,
-        Conversation.contact_id == contact_id,
+        Conversation.contact_id.in_(contact_ids),
+        or_(Conversation.contact_id == contact_id, and_(
+            Conversation.is_private.is_(False),
+            Conversation.channel_meta["is_group"].astext.is_distinct_from("true"),
+            func.coalesce(Conversation.channel_meta["group_jid"].astext, "") == "",
+            Conversation.channel_meta["meta_social_mode"].astext.is_distinct_from("public"),
+        )),
+        or_(
+            Conversation.is_private.is_(False), Conversation.assignee_id == visibility_user_id,
+            select(ConversationParticipant.id).where(
+                ConversationParticipant.workspace_id == workspace_id,
+                ConversationParticipant.conversation_id == Conversation.id,
+                ConversationParticipant.user_id == visibility_user_id,
+            ).exists(),
+        ),
     )
     if channel_account_id:
         q = q.where(Conversation.channel_account_id == channel_account_id)
     if statuses:
         q = q.where(Conversation.status.in_(list(statuses)))
     q = q.order_by(desc(Conversation.created_at))
-    conversations = (await db.execute(q)).scalars().all()
+    conversations = (await db.execute(q)).all()
 
     if not conversations:
         return {"contact_id": str(contact_id), "conversations": []}
 
-    conv_ids = [c.id for c in conversations]
+    conv_ids = [c.id for c, _ in conversations]
 
     # Fetch messages
     msg_q = select(Message).where(
@@ -323,14 +372,12 @@ async def get_contact_timeline(
                 "kind": "message",
                 "ts": m.created_at.isoformat() if m.created_at else None,
                 "id": str(m.id),
-                "direction": (
-                    "outbound" if m.origin == MessageOrigin.agent else "inbound"
-                ),
+                "direction": "inbound" if m.sender_type == SenderType.contact else "outbound",
                 "sender_type": m.sender_type.value if m.sender_type else None,
                 "sender_id": str(m.sender_id) if m.sender_id else None,
                 "type": m.type.value if m.type else None,
                 "content": m.content,
-                "attachments": m.attachments,
+                "attachments": serialize_message_out(m).attachments,
             }
         )
     for e in events:
@@ -348,7 +395,7 @@ async def get_contact_timeline(
 
     # Sort items inside each conversation by timestamp and apply per-conv limit
     out_convs = []
-    for c in conversations:
+    for c, channel_type in conversations:
         items = sorted(by_conv.get(c.id, []), key=lambda i: i["ts"] or "")
         if limit_per_conversation and len(items) > limit_per_conversation:
             items = items[-limit_per_conversation:]
@@ -356,6 +403,8 @@ async def get_contact_timeline(
             {
                 "id": str(c.id),
                 "channel_account_id": str(c.channel_account_id),
+                "channel_type": channel_type.value,
+                "verified_link": c.contact_id != contact_id,
                 "sector_id": str(c.sector_id) if c.sector_id else None,
                 "assignee_id": str(c.assignee_id) if c.assignee_id else None,
                 "status": c.status.value if c.status else None,

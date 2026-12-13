@@ -58,6 +58,13 @@ class RouterServiceTest(unittest.TestCase):
         self.addCleanup(self.api.close)
 
     def transport(self, request):
+        if request.method == "GET" and request.url.path.endswith("/21/message_templates"):
+            self.assertEqual(request.headers["Authorization"], "Bearer graph-fixture")
+            self.assertEqual(request.url.params.get("name"), "lembrete")
+            return httpx.Response(200, json={"data": [
+                {"id": "123", "name": "lembrete", "status": "APPROVED"},
+                {"id": "456", "name": "lembrete", "status": "PAUSED"},
+            ]})
         body = json.loads(request.content)
         if request.url.host == "graph.facebook.com":
             self.assertEqual(request.headers["Authorization"], "Bearer graph-fixture")
@@ -73,12 +80,20 @@ class RouterServiceTest(unittest.TestCase):
         self.posts.append((product, body))
         return httpx.Response(200)
 
-    def send(self, product, request_id="req-1", text="olá", workspace=None, automated=False):
+    def send(self, product, request_id="req-1", text="olá", workspace=None, automated=False, origin_only=False):
         return self.api.post("/internal/v1/send", headers={"Authorization": f"Bearer local-{product}"}, json={
             "workspace_id": workspace or f"{product}-office", "connection_id": f"{product}-number",
-            "request_id": request_id, "automated": automated,
+            "request_id": request_id, "automated": automated, "origin_only": origin_only,
             "payload": {"messaging_product": "whatsapp", "type": "text", "to": "5511000000000", "text": {"body": text}},
         })
+
+    def test_template_catalog_is_scoped_to_approved_waba_templates(self):
+        service = {"Authorization": "Bearer local-crm"}
+        query = {"name": "lembrete", "connection_id": "crm-number", "workspace_id": "guto-office"}
+        self.assertEqual(self.api.post("/internal/v1/templates", json=query, headers=service).status_code, 403)
+        response = self.api.post("/internal/v1/templates", json={**query, "workspace_id": "crm-office"}, headers=service)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["id"] for item in response.json()["items"]], ["123"])
 
     def webhook(self, *entries, valid=True):
         body = json.dumps({"object": "whatsapp_business_account", "entry": entries}).encode()
@@ -135,6 +150,21 @@ class RouterServiceTest(unittest.TestCase):
         self.assertEqual(self.send("crm", automated=True).status_code, 403)
         self.assertEqual(self.send("guto", automated=True).status_code, 200)
         self.assertEqual(len(self.provider_requests), 1)
+
+    def test_crm_customer_link_is_not_mirrored_to_second_product(self):
+        settings = Settings.model_validate({**FIXTURE, "numbers": [
+            {**FIXTURE["numbers"][0], "automation_product": "crm"},
+        ]})
+        with TestClient(create_app(settings, self.store, self.http, now=lambda: self.time, run_worker=False)) as client:
+            self.api = client
+            self.assertEqual(self.send("crm", origin_only=True).status_code, 403)
+            self.assertEqual(self.send("crm", automated=True, origin_only=True).status_code, 200)
+            self.assertEqual(self.send("crm", automated=True, origin_only=True).status_code, 200)
+            self.assertEqual(self.send("crm", automated=True, origin_only=False).status_code, 409)
+            self.pump(client.app)
+        self.assertEqual(len(self.provider_requests), 1)
+        self.assertNotIn("_origin_only", self.provider_requests[0])
+        self.assertEqual([(product, delivery["kind"]) for product, delivery in self.posts], [("crm", "outbound")])
 
     def test_self_service_does_not_displace_existing_callback(self):
         settings = Settings.model_validate({**FIXTURE, "public_base_url": "https://router.invalid"})

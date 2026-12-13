@@ -126,6 +126,8 @@ class ConvEventType(str, enum.Enum):
     auto_resolved = "auto_resolved"
     auto_reopened = "auto_reopened"
     template_sent = "template_sent"
+    lead_state_changed = "lead_state_changed"
+    group_task_changed = "group_task_changed"
 
 
 class ReopenMode(str, enum.Enum):

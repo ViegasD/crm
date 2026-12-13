@@ -1,5 +1,6 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from uuid import UUID
 
@@ -38,14 +39,24 @@ async def websocket_endpoint(websocket: WebSocket, workspace_id: str):
         await websocket.close(code=4003)
         return
     workspace_id = str(workspace_uuid)
-    await manager.connect(workspace_id, websocket)
-    await mark_agent_active(workspace_uuid, user_id)
+    await manager.connect(workspace_id, websocket, user_id)
     try:
+        await refresh_presence(workspace_uuid, user_id)
         while True:
             # Keep connection alive; client may send pings
             data = await websocket.receive_text()
             if data == "ping":
-                await mark_agent_active(workspace_uuid, user_id)
+                await refresh_presence(workspace_uuid, user_id)
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(workspace_id, websocket)
+
+
+async def refresh_presence(workspace_id: UUID, user_id: UUID):
+    try:
+        await mark_agent_active(workspace_id, user_id)
+    except RedisError:
+        # Presence has a separate dependency from the inbox connection.
+        pass

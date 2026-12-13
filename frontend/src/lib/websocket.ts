@@ -10,6 +10,8 @@ export type WsEventType =
   | "sla.escalated"
   | "supervisor.metrics.updated"
   | "mention"
+  | "operational.updated"
+  | "workspace.resync"
   | "pong";
 
 export interface WsEvent {
@@ -19,7 +21,7 @@ export interface WsEvent {
 
 type Listener = (event: WsEvent) => void;
 
-export class WorkspaceSocket {
+class WorkspaceSocket {
   private ws: WebSocket | null = null;
   private workspaceId: string;
   private token: string;
@@ -27,6 +29,7 @@ export class WorkspaceSocket {
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
   private backoff = 1000;
+  private opened = false;
 
   constructor(workspaceId: string, token: string) {
     this.workspaceId = workspaceId;
@@ -52,6 +55,8 @@ export class WorkspaceSocket {
       this.backoff = 1000;
       // Start heartbeat ping every 25s
       this._startPing();
+      if (this.opened) this.listeners.forEach((listener) => listener({ type: "workspace.resync" }));
+      this.opened = true;
     };
 
     this.ws.onmessage = (ev) => {
@@ -106,4 +111,24 @@ export class WorkspaceSocket {
       this._pingInterval = null;
     }
   }
+}
+
+const sockets = new Map<string, { socket: WorkspaceSocket; subscribers: number }>();
+
+export function subscribeWorkspaceEvents(workspaceId: string, token: string, listener: Listener) {
+  const key = `${workspaceId}:${token}`;
+  let entry = sockets.get(key);
+  if (!entry) {
+    entry = { socket: new WorkspaceSocket(workspaceId, token), subscribers: 0 };
+    sockets.set(key, entry);
+  }
+  const unsubscribe = entry.socket.on(listener);
+  if (++entry.subscribers === 1) entry.socket.connect();
+  return () => {
+    unsubscribe();
+    if (--entry.subscribers === 0) {
+      entry.socket.disconnect();
+      sockets.delete(key);
+    }
+  };
 }

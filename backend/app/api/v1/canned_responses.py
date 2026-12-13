@@ -13,6 +13,7 @@ from app.core.request_meta import client_ip, user_agent
 from app.models.catalog import CannedResponseCategory
 from app.models.conversation import CannedResponse
 from app.models.enums import CannedVisibility
+from app.services import privacy_attachments
 from app.models.workspace import User, UserWorkspaceMembership
 from app.schemas.canned_response import (
     CannedCategoryCreate,
@@ -156,6 +157,7 @@ async def create_canned_response(
 
     data = body.model_dump()
     data["attachments"] = [a if isinstance(a, dict) else a.model_dump() for a in body.attachments]
+    await privacy_attachments.lock_keys(db, workspace_id, privacy_attachments.attachment_keys(data["attachments"]))
     response = CannedResponse(workspace_id=workspace_id, user_id=user_id, **data)
     db.add(response)
     await db.flush()
@@ -228,6 +230,7 @@ async def update_canned_response(
         payload["attachments"] = [
             a if isinstance(a, dict) else a.model_dump() for a in payload["attachments"]
         ]
+        await privacy_attachments.lock_keys(db, workspace_id, privacy_attachments.attachment_keys(payload["attachments"]))
     for field, value in payload.items():
         setattr(response, field, value)
     try:

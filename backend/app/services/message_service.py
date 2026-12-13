@@ -1,7 +1,9 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from uuid import UUID
+from hashlib import sha256
+import json
+from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from sqlalchemy import or_, select
@@ -18,12 +20,14 @@ from app.models.conversation import (
     MessageIdentity,
 )
 from app.models.enums import (
+    ChannelType,
     ConvEventType,
     ConversationStatus,
     MessageOrigin,
     MessageType,
     SenderType,
 )
+from app.models.workspace import User
 from app.schemas.message import SendMessageRequest
 from app.services.provider_media_service import (
     enqueue_inbound_media_downloads,
@@ -31,6 +35,8 @@ from app.services.provider_media_service import (
 )
 
 
+SOCIAL_SEND_NAMESPACE = UUID("eccaeb4b-7ec3-4e46-9e61-01da7e54d3f6")
+SOCIAL_CHANNELS = {ChannelType.telegram, ChannelType.facebook, ChannelType.instagram}
 META_STATUS_MAP = {
     "accepted": "queued",
     "sent": "sent",
@@ -104,7 +110,9 @@ async def handle_inbound_normalized_event(
         event.contact_phone,
         name=contact_name,
     )
-    conversation, _ = await get_or_create_conversation(db, workspace_id, channel_account, contact)
+    conversation, _ = await get_or_create_conversation(
+        db, workspace_id, channel_account, contact, group_jid=event.contact_phone if event.is_group else None,
+    )
 
     try:
         msg_type = MessageType[event.message_type]
@@ -156,6 +164,8 @@ async def get_or_create_conversation(
     workspace_id: UUID,
     channel_account: ChannelAccount,
     contact: Contact,
+    *,
+    group_jid: str | None = None,
 ) -> tuple[Conversation, bool]:
     """Resolve which conversation an inbound message should belong to.
 
@@ -177,6 +187,7 @@ async def get_or_create_conversation(
         contact_id=contact.id,
         channel_account_id=channel_account.id,
         sector_id_hint=channel_account.sector_id,
+        group_jid=group_jid,
     )
     # Sector inheritance: if a brand-new conversation was created and the
     # channel account has a default sector, attach it so SLA/routing still apply
@@ -270,13 +281,19 @@ async def persist_normalized_event(
     channel_account: ChannelAccount,
     event: NormalizedEvent,
     *,
-    automation_allowed: bool = True,
+    automation_allowed: bool | None = None,
 ) -> Message | None:
     if event.event_type == "message.status":
         return await _persist_message_status_event(db, channel_account, event)
 
     if event.event_type != "message.received" or event.direction != "inbound":
         return None
+    routed = automation_allowed is not None
+    if automation_allowed is None:
+        from app.services.shared_whatsapp import enrolled
+
+        # Direct provider ingress and retries cannot grant automation on a routed number.
+        automation_allowed = not enrolled(channel_account)
 
     try:
         message_type = MessageType(event.message_type)
@@ -300,11 +317,12 @@ async def persist_normalized_event(
         event.contact_phone,
         name=contact_name,
     )
-    conversation, _ = await get_or_create_conversation(
+    conversation, first_message = await get_or_create_conversation(
         db,
         channel_account.workspace_id,
         channel_account,
         contact,
+        group_jid=event.contact_phone if event.is_group else None,
     )
     idempotency_key = build_idempotency_key(event.provider, channel_account.id, event.external_message_id)
     is_duplicate = await is_duplicate_message(db, idempotency_key)
@@ -314,11 +332,28 @@ async def persist_normalized_event(
         event.attachments,
     )
     inbound_metadata = {}
+    referral = event.raw.get("referral") if event.provider == "meta_cloud" else None
+    if isinstance(referral, dict):
+        source_id, source_type = referral.get("source_id"), referral.get("source_type")
+        if source_type in ("ad", "post") and isinstance(source_id, str) and source_id.isascii() and source_id.isdecimal() and len(source_id) <= 64:
+            attribution = {"source": source_type, "source_id": source_id}
+            inbound_metadata["meta_referral"] = attribution
+            if not (conversation.channel_meta or {}).get("meta_referral"):
+                conversation.channel_meta = {**(conversation.channel_meta or {}), "meta_referral": attribution}
     if event.sender_name:
         inbound_metadata["sender_name"] = event.sender_name
     if event.is_group:
         inbound_metadata["is_group"] = True
         inbound_metadata["group_jid"] = event.contact_phone
+        key = event.raw.get("key") or {}
+        participant = key.get("participant") if isinstance(key, dict) else None
+        if isinstance(participant, str) and len(participant) <= 64 and participant.endswith(("@s.whatsapp.net", "@lid")):
+            inbound_metadata["group_participant_id"] = participant
+    from app.services.contact_identity import TERMINAL_TEXT, accept_proof, confirmation_code
+
+    code = None
+    if routed and event.provider == "meta_cloud" and not event.is_group and message_type == MessageType.text and not normalized_attachments:
+        code = confirmation_code(event.text)
     msg = await persist_inbound_message(
         db=db,
         workspace_id=channel_account.workspace_id,
@@ -327,13 +362,19 @@ async def persist_normalized_event(
         channel_account=channel_account,
         provider=event.provider,
         external_message_id=event.external_message_id,
-        text=event.text,
+        text=TERMINAL_TEXT if code else event.text,
         message_type=message_type,
         attachments=normalized_attachments,
         message_metadata=inbound_metadata,
         wamid=event.wamid,
     )
     if not is_duplicate:
+        if routed and event.provider == "meta_cloud" and not event.is_group:
+            from app.services.csat_service import remember_whatsapp_inbound
+
+            remember_whatsapp_inbound(conversation, event, automation_allowed, datetime.now(timezone.utc))
+            if code:
+                await accept_proof(db, conversation, event.contact_phone, msg, code)
         await enqueue_inbound_media_downloads(db, channel_account, msg)
         # Auto-wake snooze when the customer sends a new inbound message
         from sqlalchemy import delete as sa_delete
@@ -346,7 +387,20 @@ async def persist_normalized_event(
             )
         )
 
-        if channel_account.auto_assignment and not conversation.assignee_id:
+        opt_out = False
+        if routed and event.provider == "meta_cloud":
+            from app.services.campaigns import maybe_opt_out
+
+            opt_out = await maybe_opt_out(db, channel_account, conversation, event)
+        flow_handled = False
+        if automation_allowed and not event.is_group and not opt_out and not code:
+            from app.services.flow_executor import run_message_received_flows
+
+            flow_handled = await run_message_received_flows(
+                db, channel_account, conversation, msg, first_message=first_message, event=event,
+            )
+
+        if channel_account.auto_assignment and not conversation.assignee_id and not flow_handled:
             from app.services.sla_service import assign_conversation_if_needed
 
             await assign_conversation_if_needed(db, conversation, method="inbound_auto")
@@ -369,14 +423,6 @@ async def persist_normalized_event(
         except Exception:  # noqa: BLE001
             pass
 
-        if automation_allowed:
-            try:
-                from app.services.flow_executor import run_message_received_flows
-            except ModuleNotFoundError as error:
-                if error.name != "app.services.flow_executor":
-                    raise
-            else:
-                await run_message_received_flows(db, conversation, msg)
     return msg
 
 
@@ -386,7 +432,42 @@ async def send_agent_message(
     conversation: Conversation,
     agent_id: UUID,
     body: SendMessageRequest,
+    *,
+    idempotency_key: UUID | None = None,
 ) -> Message:
+    channel_account = None
+    delivery_id, delivery_fingerprint = None, None
+    agent = await db.get(User, agent_id)
+    if not body.is_note:
+        from app.services.shared_whatsapp import enrolled, queue_message
+
+        channel_account = await db.scalar(select(ChannelAccount).where(
+            ChannelAccount.id == conversation.channel_account_id, ChannelAccount.workspace_id == workspace_id,
+        ).with_for_update())
+        if channel_account is None:
+            raise HTTPException(400, "Canal indisponível.")
+        if enrolled(channel_account):
+            return await queue_message(
+                db, channel_account, conversation, agent_id, body, idempotency_key,
+                sender_name=agent.name if agent else None,
+            )
+        if body.template:
+            raise HTTPException(409, "Este canal não está conectado ao roteador de WhatsApp oficial.")
+        if idempotency_key and channel_account.channel_type in SOCIAL_CHANNELS:
+            delivery_id = uuid5(SOCIAL_SEND_NAMESPACE, f"{workspace_id}:{conversation.id}:{agent_id}:{idempotency_key}")
+            payload = [body.type.value, body.content, [attachment.get("key") for attachment in body.attachments]]
+            delivery_fingerprint = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+            existing = await db.get(Message, delivery_id)
+            if existing:
+                if (existing.workspace_id != workspace_id or existing.conversation_id != conversation.id
+                        or existing.sender_id != agent_id
+                        or existing.metadata_.get("social_send_fingerprint") != delivery_fingerprint):
+                    raise HTTPException(409, "Este identificador já foi usado em outra mensagem.")
+                return existing
+    if body.attachments:
+        from app.services import privacy_attachments
+
+        await privacy_attachments.lock_keys(db, workspace_id, privacy_attachments.attachment_keys(body.attachments))
     if body.is_note:
         origin = MessageOrigin.crm_agent
         msg_type = MessageType.internal_note
@@ -405,43 +486,63 @@ async def send_agent_message(
         content=body.content,
         type=msg_type,
         attachments=body.attachments,
+        metadata_={"sender_name": agent.name} if agent else {},
     )
+    if delivery_id:
+        msg.id = delivery_id
+        msg.metadata_["social_send_fingerprint"] = delivery_fingerprint
     db.add(msg)
 
-    if not body.is_note:
-        channel_account = await db.get(ChannelAccount, conversation.channel_account_id)
-        if channel_account is None:
-            raise HTTPException(status_code=400, detail="Channel account not found")
+    if channel_account is not None:
+        if channel_account.channel_type.value == "live_chat":
+            from app.services.webchat import deliver_agent_message
 
-        to_phone = await _get_contact_phone(db, workspace_id, conversation.contact_id)
-        if not to_phone:
-            raise HTTPException(status_code=400, detail="Contact phone not found")
+            await deliver_agent_message(db, conversation, msg)
+        elif channel_account.channel_type.value == "telegram":
+            from app.services.telegram import send_message as send_telegram
 
-        adapter = await get_whatsapp_adapter(db, channel_account)
-        sent_message = await _send_outbound_whatsapp_message(adapter, to_phone, body)
+            await send_telegram(db, channel_account, conversation, msg)
+        elif channel_account.channel_type.value in {"facebook", "instagram"}:
+            from app.services.meta_social import send_direct
 
-        msg.metadata_ = {
-            **(msg.metadata_ or {}),
-            "delivery_status": "queued",
-            "delivery_status_updated_at": datetime.now(timezone.utc).isoformat(),
-            "provider": channel_account.provider.value if channel_account.provider else None,
-        }
+            await send_direct(db, conversation, msg)
+        else:
+            from app.services.group_tasks import bound_group
 
-        await db.flush()
-        db.add(MessageIdentity(
-            workspace_id=workspace_id,
-            message_id=msg.id,
-            channel_account_id=channel_account.id,
-            provider=channel_account.provider,
-            external_message_id=sent_message.external_message_id,
-            wamid=sent_message.wamid,
-            idempotency_key=build_idempotency_key(
-                channel_account.provider.value if channel_account.provider else "unknown",
-                channel_account.id,
-                sent_message.external_message_id,
-            ),
-            direction="outbound",
-        ))
+            to_phone = bound_group(conversation)
+            if to_phone is None:
+                to_phone = await _get_contact_phone(db, workspace_id, conversation.contact_id)
+                if (conversation.channel_meta or {}).get("is_group") or (to_phone and to_phone.endswith("@g.us")):
+                    addresses = set(await db.scalars(select(ContactPhone.phone).where(
+                        ContactPhone.workspace_id == workspace_id, ContactPhone.contact_id == conversation.contact_id,
+                    )))
+                    if addresses != {to_phone} or not to_phone or not to_phone.endswith("@g.us"):
+                        raise HTTPException(409, "O grupo deste protocolo precisa ser confirmado por uma mensagem recebida.")
+            if not to_phone:
+                raise HTTPException(status_code=400, detail="Contact phone not found")
+            adapter = await get_whatsapp_adapter(db, channel_account)
+            sent_message = await _send_outbound_whatsapp_message(adapter, to_phone, body)
+            msg.metadata_ = {
+                **(msg.metadata_ or {}),
+                "delivery_status": "queued",
+                "delivery_status_updated_at": datetime.now(timezone.utc).isoformat(),
+                "provider": channel_account.provider.value if channel_account.provider else None,
+            }
+            await db.flush()
+            db.add(MessageIdentity(
+                workspace_id=workspace_id,
+                message_id=msg.id,
+                channel_account_id=channel_account.id,
+                provider=channel_account.provider,
+                external_message_id=sent_message.external_message_id,
+                wamid=sent_message.wamid,
+                idempotency_key=build_idempotency_key(
+                    channel_account.provider.value if channel_account.provider else "unknown",
+                    channel_account.id,
+                    sent_message.external_message_id,
+                ),
+                direction="outbound",
+            ))
 
     # Mark first reply time if not set
     if not conversation.first_replied_at and not body.is_note:

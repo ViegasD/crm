@@ -59,6 +59,14 @@ export interface Conversation {
   lastMessageAt?: string;
   labels?: LabelInline[];
   snoozedUntil?: string | null;
+  metaSocialMode?: "direct" | "public" | null;
+  channelType?: ChannelType | null;
+  csatAvailable?: boolean;
+  whatsappShared?: boolean;
+  linkedWebchat?: boolean;
+  webchatCaptureAvailable?: boolean;
+  groupTasksAvailable?: boolean;
+  whatsappWindowUntil?: string | null;
 }
 
 export interface Message {
@@ -67,6 +75,8 @@ export interface Message {
   senderType: "agent" | "contact" | "bot" | "system";
   senderId?: string;
   senderName?: string;
+  groupParticipantId?: string | null;
+  anonymized?: boolean;
   origin?: string;
   sharedWhatsappOrigin?: "guto" | "phone";
   content?: string;
@@ -88,6 +98,8 @@ export interface Attachment {
   mimeType?: string;
   sizeBytes?: number;
   ready?: boolean;
+  downloadStatus?: "pending" | "failed";
+  downloadError?: string;
 }
 
 export interface ConversationEvent {

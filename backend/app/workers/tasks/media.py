@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 
 from app.core.minio import generate_presigned_url, upload_file
+from app.websocket.events import MessageChange, notify
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -72,11 +73,7 @@ def download_and_store_media(
                 r.raise_for_status()
                 data = _read_response_bytes(r, response_kind)
 
-        upload_file(minio_bucket, minio_key, data, mime_type)
-        logger.info("Stored media %s in bucket %s", minio_key, minio_bucket)
-
-        # Update message attachments in DB (sync via separate session)
-        _update_message_attachment(message_id, attachment_index, minio_key, minio_bucket, len(data))
+        _store_message_attachment(workspace_id, message_id, attachment_index, minio_key, minio_bucket, data, mime_type)
 
     except Exception as exc:
         logger.error("Failed to download media for message %s: %s", message_id, exc)
@@ -122,11 +119,11 @@ def _decode_base64_value(value: str) -> bytes:
     return base64.b64decode(raw)
 
 
-def _update_message_attachment(
-    message_id: str, attachment_index: int, key: str, bucket: str, size_bytes: int
+def _store_message_attachment(
+    workspace_id: str, message_id: str, attachment_index: int, key: str, bucket: str, data: bytes, mime_type: str,
 ) -> None:
-    """Synchronous DB update — runs in Celery worker process."""
-    from sqlalchemy import create_engine
+    """Serialize the storage write with the message update and privacy removal."""
+    from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
 
     from app.core.config import settings
@@ -134,22 +131,23 @@ def _update_message_attachment(
 
     sync_url = settings.database_url.replace("+asyncpg", "+psycopg2")
     engine = create_engine(sync_url)
-    with Session(engine) as session:
-        msg = session.get(Message, UUID(message_id))
-        if msg:
-            attachments = list(msg.attachments)
-            if attachment_index < len(attachments):
-                attachment = dict(attachments[attachment_index])
-                attachment.update(
-                    {
-                        "key": key,
-                        "bucket": bucket,
-                        "url": generate_presigned_url(bucket, key),
-                        "ready": True,
-                        "sizeBytes": size_bytes,
-                    }
-                )
-                attachments[attachment_index] = attachment
-                msg.attachments = attachments
-                session.commit()
-    engine.dispose()
+    try:
+        with Session(engine) as session, session.begin():
+            message = session.scalar(select(Message).where(
+                Message.id == UUID(message_id), Message.workspace_id == UUID(workspace_id),
+            ).with_for_update())
+            if message is None or not 0 <= attachment_index < len(message.attachments):
+                return
+            attachments = list(message.attachments)
+            attachment = dict(attachments[attachment_index])
+            if attachment.get("ready") is True and attachment.get("key") == key:
+                return
+            url = generate_presigned_url(bucket, key)
+            upload_file(bucket, key, data, mime_type)
+            attachment.update(key=key, bucket=bucket, url=url, ready=True, sizeBytes=len(data))
+            attachments[attachment_index] = attachment
+            message.attachments = attachments
+            session.execute(notify(MessageChange(type="message.updated", workspace_id=message.workspace_id,
+                                                 conversation_id=message.conversation_id, message_id=message.id)))
+    finally:
+        engine.dispose()

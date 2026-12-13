@@ -128,6 +128,16 @@ class MetaCloudAdapter(WhatsAppProviderAdapter):
                             "type": normalized_type,
                             "ready": False,
                         }]
+                    elif msg_type == "button":
+                        button = msg.get("button")
+                        if isinstance(button, dict) and isinstance(button.get("text"), str):
+                            text = button["text"]
+                    elif msg_type == "interactive":
+                        interactive = msg.get("interactive")
+                        if isinstance(interactive, dict) and interactive.get("type") in ("button_reply", "list_reply"):
+                            reply = interactive.get(interactive["type"])
+                            if isinstance(reply, dict) and isinstance(reply.get("title"), str):
+                                text = reply["title"]
                     elif msg_type == "location":
                         loc = msg.get("location", {})
                         text = f"[Location] lat={loc.get('latitude')} lng={loc.get('longitude')}"

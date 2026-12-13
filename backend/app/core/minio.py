@@ -9,7 +9,7 @@ _client = None
 _presign_client = None
 
 
-def _build_client(endpoint: str):
+def _build_client(endpoint: str, *, config: Config | None = None):
     endpoint_url = (
         endpoint
         if endpoint.startswith(("http://", "https://"))
@@ -20,7 +20,7 @@ def _build_client(endpoint: str):
         endpoint_url=endpoint_url,
         aws_access_key_id=settings.minio_access_key,
         aws_secret_access_key=settings.minio_secret_key,
-        config=Config(signature_version="s3v4"),
+        config=config or Config(signature_version="s3v4"),
     )
 
 
@@ -29,6 +29,13 @@ def get_minio_client():
     if _client is None:
         _client = _build_client(settings.minio_endpoint)
     return _client
+
+
+def get_minio_privacy_client():
+    return _build_client(settings.minio_endpoint, config=Config(
+        signature_version="s3v4", connect_timeout=4, read_timeout=8,
+        retries={"total_max_attempts": 1},
+    ))
 
 
 def get_minio_presign_client():
@@ -45,13 +52,14 @@ def ensure_bucket(bucket: str) -> None:
         client.create_bucket(Bucket=bucket)
 
 
-def upload_file(bucket: str, key: str, data: bytes, content_type: str) -> None:
+def upload_file(bucket: str, key: str, data: bytes, content_type: str, *, download: bool = False) -> None:
     ensure_bucket(bucket)
     get_minio_client().put_object(
         Bucket=bucket,
         Key=key,
         Body=data,
         ContentType=content_type,
+        **({"ContentDisposition": "attachment"} if download else {}),
     )
 
 

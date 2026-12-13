@@ -37,9 +37,8 @@ from app.core.security import (
 )
 from app.models.channel import ChannelAccount, ChannelCredential
 from app.models.enums import WebhookEventStatus, WhatsAppProvider
-from app.schemas.message import serialize_message_out
 from app.services.message_service import persist_normalized_event
-from app.services.shared_whatsapp import managed_signup
+from app.services.shared_whatsapp import enrolled
 from app.services.security_audit_service import log_security_event
 from app.services.webhook_event_service import mark_event_status, record_webhook_event
 from app.services.webhook_ops_service import (
@@ -140,7 +139,7 @@ async def receive_event(request: Request, db: Annotated[AsyncSession, Depends(ge
         raise HTTPException(status_code=400, detail="Malformed payload")
 
     account = await _resolve_account(db, phone_number_id)
-    if account and managed_signup(account):
+    if account and enrolled(account):
         # Embedded Signup webhooks belong to the signed, workspace-scoped router.
         return {"status": "ignored"}
     if not account:
@@ -261,30 +260,20 @@ async def receive_event(request: Request, db: Annotated[AsyncSession, Depends(ge
     started = time.perf_counter()
     try:
         events = adapter.parse_webhook(headers, body)
+        notifications = []
         for event in events:
             event.workspace_id = str(account.workspace_id)
             event.channel_account_id = str(account.id)
             msg = await persist_normalized_event(db, account, event)
             if msg:
-                if event.event_type == "message.status":
-                    await manager.broadcast(
-                        str(account.workspace_id),
-                        {
-                            "type": "message.updated",
-                            "conversation_id": str(msg.conversation_id),
-                            "message_id": str(msg.id),
-                            "message": serialize_message_out(msg).model_dump(mode="json"),
-                        },
-                    )
-                elif event.event_type == "message.received" and event.direction == "inbound":
-                    await manager.broadcast(
-                        str(account.workspace_id),
-                        {
-                            "type": "message.new",
-                            "conversation_id": str(msg.conversation_id),
-                            "message_id": str(msg.id),
-                        },
-                    )
+                notifications.append({
+                    "type": "message.updated" if event.event_type == "message.status" else "message.new",
+                    "conversation_id": str(msg.conversation_id),
+                    "message_id": str(msg.id),
+                })
+        await db.commit()
+        for notification in notifications:
+            await manager.broadcast(str(account.workspace_id), notification)
     except Exception as exc:  # noqa: BLE001
         latency = int((time.perf_counter() - started) * 1000)
         logger.exception("Meta webhook processing failed")

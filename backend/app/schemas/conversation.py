@@ -51,6 +51,14 @@ class ConversationOut(BaseModel):
     assignee_name: str | None = None
     labels: list[LabelInline] = []
     snoozed_until: datetime | None = None
+    meta_social_mode: str | None = None
+    channel_type: str | None = None
+    csat_available: bool = False
+    whatsapp_shared: bool = False
+    linked_webchat: bool = False
+    webchat_capture_available: bool = False
+    group_tasks_available: bool = False
+    whatsapp_window_until: datetime | None = None
 
 
 class ConversationUpdate(BaseModel):
@@ -61,6 +69,7 @@ class ConversationUpdate(BaseModel):
     is_private: bool | None = None
     service_reason_id: uuid.UUID | None = None
     resolve_note: str | None = None
+    send_csat: bool = False
 
 
 class ConversationTransfer(BaseModel):

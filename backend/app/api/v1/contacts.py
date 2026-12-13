@@ -149,6 +149,7 @@ async def contact_timeline(
         db,
         workspace_id=workspace_id,
         contact_id=contact_id,
+        visibility_user_id=current_user.id,
         channel_account_id=channel_account_id,
         since=since,
         until=until,

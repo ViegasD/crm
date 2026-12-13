@@ -3,20 +3,25 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { Activity, AtSign, BarChart2, GitBranch, LogOut, MessageSquare, Settings, Users } from "lucide-react";
+import { Activity, AtSign, BarChart2, CalendarDays, Columns3, GitBranch, LogOut, Megaphone, MessageSquare, MessageSquareHeart, Settings, Users } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 import { Avatar } from "@/components/ui/avatar";
 import { useRouter } from "next/navigation";
 import { mentionsApi } from "@/lib/api";
 import { PresenceDropdown } from "@/components/layout/presence-dropdown";
+import { OperationalNotifications } from "@/components/inbox/operational-notifications";
 
 const navItems = [
   { href: "/inbox", icon: MessageSquare, label: "Inbox" },
   { href: "/mentions", icon: AtSign, label: "Mentions" },
   { href: "/contacts", icon: Users, label: "Contacts" },
+  { href: "/leads", icon: Columns3, label: "Funil comercial" },
+  { href: "/agenda", icon: CalendarDays, label: "Agenda de serviços" },
   { href: "/flows", icon: GitBranch, label: "Flows" },
+  { href: "/campaigns", icon: Megaphone, label: "Campanhas" },
   { href: "/supervisor", icon: Activity, label: "Supervisor" },
   { href: "/reports", icon: BarChart2, label: "Reports" },
+  { href: "/reputacao", icon: MessageSquareHeart, label: "Reputação" },
   { href: "/settings", icon: Settings, label: "Settings" },
 ];
 
@@ -56,7 +61,7 @@ export function Sidebar() {
         {currentWorkspace?.name?.[0]?.toUpperCase() ?? "W"}
       </div>
 
-      <nav className="flex flex-1 flex-col items-center gap-1">
+      <nav className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1">
         {navItems.map(({ href, icon: Icon, label }) => {
           const active = pathname.startsWith(href);
           const badge = href === "/mentions" && unreadMentions > 0;
@@ -65,12 +70,14 @@ export function Sidebar() {
               key={href}
               href={href}
               className={cn(
-                "relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors",
+                "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors",
                 active
                   ? "bg-primary text-white"
                   : "text-sidebar-text hover:bg-sidebar-hover hover:text-white",
               )}
               title={label}
+              aria-label={label}
+              aria-current={active ? "page" : undefined}
             >
               <Icon className="h-5 w-5" />
               {badge && (
@@ -84,6 +91,9 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-2 flex flex-col items-center gap-2">
+        {workspaceId && <div className="[&>button]:text-sidebar-text [&>button:hover]:bg-sidebar-hover [&>button:hover]:text-white">
+          <OperationalNotifications workspaceId={workspaceId} />
+        </div>}
         <PresenceDropdown />
         <Avatar name={user?.name} src={user?.avatarUrl} size="sm" className="cursor-pointer" />
         <button onClick={handleLogout} className="text-sidebar-text hover:text-white" title="Logout">

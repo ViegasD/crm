@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
+import { AssistMedia } from "./assist-media";
 import { messagesApi } from "@/lib/api";
 import { useConversationStore } from "@/stores/conversation-store";
 import type { Attachment, Message, MessageType } from "@/types/conversation";
@@ -11,45 +12,76 @@ import { Download, FileAudioIcon, FileIcon, FileVideoIcon, ImageIcon, LoaderCirc
 interface Props {
   workspaceId: string;
   conversationId: string;
+  refreshVersion: number;
 }
 
-export function MessageThread({ workspaceId, conversationId }: Props) {
-  const { messages, setMessages, clearUnread } = useConversationStore();
+export function MessageThread({ workspaceId, conversationId, refreshVersion }: Props) {
+  const { messages, setMessages, clearUnread, updateMessage } = useConversationStore();
   const convMessages = messages[conversationId] ?? [];
   const bottomRef = useRef<HTMLDivElement>(null);
+  const socialPending = convMessages.some((message) => message.attachments?.some((attachment) => attachment.downloadStatus === "pending"));
 
   useEffect(() => {
-    messagesApi
+    if (!socialPending) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      const current = useConversationStore.getState().messages[conversationId] ?? [];
+      for (const message of current.filter((item) => item.attachments?.some((attachment) => attachment.downloadStatus === "pending")).slice(-10)) {
+        void messagesApi.get(workspaceId, conversationId, message.id).then(({ data }) => {
+          if (active) updateMessage(data as Message);
+        }).catch(() => undefined);
+      }
+    }, 6000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [conversationId, workspaceId, socialPending, updateMessage]);
+
+  useEffect(() => {
+    let active = true;
+    const existing = new Map((useConversationStore.getState().messages[conversationId] ?? [])
+      .map((message) => [message.id, message]));
+    void messagesApi
       .list(workspaceId, conversationId, { page_size: 100 })
       .then((r) => {
-        const msgs = (r.data.items ?? []).reverse() as Message[];
-        setMessages(conversationId, msgs);
-      });
-    messagesApi.markRead(workspaceId, conversationId);
-    clearUnread(conversationId);
-  }, [conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+        if (!active) return;
+        const messages = new Map<string, Message>((r.data.items ?? []).map((message: Message) => [message.id, message]));
+        for (const message of useConversationStore.getState().messages[conversationId] ?? []) {
+          if (message !== existing.get(message.id)) messages.set(message.id, message);
+        }
+        setMessages(conversationId, [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
+      }).catch(() => undefined);
+    return () => { active = false; };
+  }, [workspaceId, conversationId, refreshVersion, setMessages]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    void messagesApi.markRead(workspaceId, conversationId).catch(() => undefined);
+    clearUnread(conversationId);
+  }, [workspaceId, conversationId, clearUnread]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [convMessages.length]);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
       {convMessages.map((msg) => (
-        <MessageBubble key={msg.id} msg={msg} />
+        <MessageBubble key={msg.id} workspaceId={workspaceId} msg={msg} />
       ))}
       <div ref={bottomRef} />
     </div>
   );
 }
 
-function MessageBubble({ msg }: { msg: Message }) {
-  const isAgent = msg.senderType === "agent";
+function MessageBubble({ workspaceId, msg }: { workspaceId: string; msg: Message }) {
+  const isAgent = msg.senderType === "agent" || msg.senderType === "bot";
   const isNote = msg.type === "internal_note";
   const isSystem = msg.type === "activity" || msg.senderType === "system";
   const statusLabel = msg.providerStatus === "unknown"
     ? "Envio sem confirmação"
     : getProviderStatusLabel(msg.providerStatus, msg.providerStatusError);
+
+  if (msg.anonymized) {
+    return <p className="mx-auto text-xs text-slate-600">Mensagem anonimizada</p>;
+  }
 
   if (isSystem) {
     return (
@@ -60,12 +92,12 @@ function MessageBubble({ msg }: { msg: Message }) {
   }
 
   return (
-    <div className={cn("flex items-end gap-2", isAgent ? "flex-row-reverse" : "flex-row")}>
+    <div className={cn("flex min-w-0 items-end gap-2", isAgent ? "flex-row-reverse" : "flex-row")}>
       {!isAgent && <Avatar name={msg.senderName} size="sm" />}
-      <div className={cn("max-w-[70%] flex flex-col gap-0.5", isAgent ? "items-end" : "items-start")}>
+      <div className={cn("min-w-0 max-w-[86%] flex flex-col gap-0.5 sm:max-w-[70%]", isAgent ? "items-end" : "items-start")}>
         <div
           className={cn(
-            "rounded-2xl px-3.5 py-2 text-sm leading-snug",
+            "max-w-full rounded-2xl px-3.5 py-2 text-sm leading-snug",
             isNote
               ? "bg-amber-50 border border-amber-200 text-amber-900"
               : isAgent
@@ -74,12 +106,19 @@ function MessageBubble({ msg }: { msg: Message }) {
           )}
         >
           {isNote && <p className="text-[10px] font-semibold mb-1 text-amber-600">INTERNAL NOTE</p>}
-          {msg.content && <p className="whitespace-pre-wrap">{msg.content}</p>}
+          {msg.content && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.content}</p>}
           {msg.attachments?.map((att, i) => (
-            <AttachmentPreview key={i} attachment={att} messageType={msg.type} tone={isAgent ? "agent" : "contact"} />
+            <div key={i}>
+              <AttachmentPreview attachment={att} messageType={msg.type} tone={isAgent ? "agent" : "contact"} />
+              {msg.senderType === "contact" && <AssistMedia workspaceId={workspaceId} conversationId={msg.conversationId}
+                messageId={msg.id} attachmentIndex={i} attachment={att} />}
+            </div>
           ))}
         </div>
         <div className="px-1 text-[10px] text-muted flex flex-wrap items-center gap-x-2">
+          {msg.senderType === "bot" ? <span>Automação</span> :
+            msg.senderName ? <span>{msg.senderName}</span> :
+              msg.groupParticipantId && <span>Participante · {msg.groupParticipantId.split("@")[0].slice(-4)}</span>}
           <span>{format(new Date(msg.createdAt), "HH:mm")}</span>
           {msg.sharedWhatsappOrigin === "guto" && <span>Via GUTO</span>}
           {msg.sharedWhatsappOrigin === "phone" && <span>Via WhatsApp Business</span>}
@@ -132,10 +171,12 @@ function AttachmentPreview({ attachment, messageType, tone }: { attachment: Atta
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{name ?? getAttachmentLabel(kind)}</p>
-          <div className="mt-1 flex items-center gap-1.5 opacity-80">
-            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-            <span>Processing...</span>
-          </div>
+          {attachment.downloadStatus === "failed"
+            ? <p className="mt-1 break-words">{attachment.downloadError || "Arquivo indisponível."}</p>
+            : <div className="mt-1 flex items-center gap-1.5 opacity-80">
+              <LoaderCircle className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
+              <span>{attachment.downloadStatus === "pending" ? "Baixando arquivo…" : "Processando arquivo…"}</span>
+            </div>}
         </div>
       </div>
     );
@@ -196,7 +237,7 @@ function AttachmentPreview({ attachment, messageType, tone }: { attachment: Atta
       href={url}
       target="_blank"
       rel="noreferrer"
-      className="mt-2 flex min-w-[240px] items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-left text-slate-900 transition-colors hover:bg-slate-100"
+      className="mt-2 flex min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-left text-slate-900 transition-colors hover:bg-slate-100"
     >
       <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-sm">
         <Icon className="h-4 w-4" />

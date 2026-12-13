@@ -1,14 +1,15 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { isAxiosError } from "axios";
 import { useAuthStore } from "@/stores/auth-store";
-import { channelsApi } from "@/lib/api";
+import { channelsApi, metaSocialApi } from "@/lib/api";
 import type { ChannelAccount } from "@/types/channel";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Plus, Trash2, Wifi, WifiOff } from "lucide-react";
 import { openWhatsAppSignup, prepareWhatsAppSignup, type SignupSession } from "@/lib/whatsapp-signup";
+import { flowError } from "@/lib/flow-errors";
 
 const STATUS_COLORS: Record<string, string> = {
   active: "bg-green-100 text-green-700",
@@ -23,6 +24,10 @@ export function ChannelsTab() {
   const [channels, setChannels] = useState<ChannelAccount[]>([]);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [telegramChannel, setTelegramChannel] = useState<string | null>(null);
+  const [telegramError, setTelegramError] = useState("");
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [socialChannel, setSocialChannel] = useState<ChannelAccount | null>(null);
 
   useEffect(() => {
     if (!currentWorkspace) return;
@@ -34,12 +39,29 @@ export function ChannelsTab() {
 
   async function deleteChannel(channel: ChannelAccount) {
     if (!currentWorkspace) return;
-    const managed = channel.externalAccountId === metaSignupMarker;
-    if (!confirm(managed ? "Desconectar o WhatsApp deste espaço? As conversas salvas continuarão disponíveis." : "Remove this channel?")) return;
+    const managed = channel.externalAccountId === metaSignupMarker || ["telegram", "instagram", "facebook"].includes(channel.channelType);
+    if (!confirm(managed ? "Desconectar este canal? As conversas salvas continuarão disponíveis." : "Remove this channel?")) return;
     await channelsApi.delete(currentWorkspace.id, channel.id);
     setChannels((prev) => managed
       ? prev.map((item) => item.id === channel.id ? { ...item, enabled: false, status: "disconnected" } : item)
       : prev.filter((item) => item.id !== channel.id));
+  }
+
+  async function connectBot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!currentWorkspace || !telegramChannel) return;
+    const form = event.currentTarget;
+    const token = String(new FormData(form).get("token") ?? "").trim();
+    setTelegramBusy(true);
+    setTelegramError("");
+    try {
+      await channelsApi.connectTelegram(currentWorkspace.id, telegramChannel, token);
+      form.reset();
+      setTelegramChannel(null);
+      setChannels((await channelsApi.list(currentWorkspace.id)).data ?? []);
+    } catch (error) {
+      setTelegramError(flowError(error, "Não foi possível conectar o bot."));
+    } finally { setTelegramBusy(false); }
   }
 
   return (
@@ -61,7 +83,7 @@ export function ChannelsTab() {
       {loading && <p className="text-sm text-muted">Loading…</p>}
       <div className="flex flex-col gap-3">
         {channels.map((ch) => (
-          <div key={ch.id} className="flex items-center justify-between rounded-lg border border-border bg-white p-4">
+          <div key={ch.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-white p-4">
             <div className="flex items-center gap-3">
               {ch.status === "active" ? (
                 <Wifi className="h-5 w-5 text-green-500" />
@@ -70,10 +92,16 @@ export function ChannelsTab() {
               )}
               <div>
               <p className="font-medium text-slate-900">{ch.displayName}</p>
-                <p className="text-xs text-muted capitalize">{ch.channelType} · {ch.provider}</p>
+                <p className="text-xs text-muted capitalize">{ch.channelType}{ch.provider ? ` · ${ch.provider}` : ""}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {ch.channelType === "telegram" && <Button variant="outline" size="sm" onClick={() => {
+                setTelegramChannel(ch.id); setTelegramError("");
+              }}>{ch.status === "active" ? "Reconectar bot" : "Conectar bot"}</Button>}
+              {["instagram", "facebook"].includes(ch.channelType) && <Button variant="outline" size="sm" onClick={() => setSocialChannel(ch)}>
+                {ch.status === "active" ? "Reconectar Meta" : "Conectar Meta"}
+              </Button>}
               <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[ch.status ?? "inactive"] ?? STATUS_COLORS.inactive}`}>
                 {ch.status === "disconnected" ? "Desconectado" : ch.status === "paused" ? "Pausado" : ch.status}
               </span>
@@ -99,8 +127,70 @@ export function ChannelsTab() {
         onClose={() => setCreateOpen(false)}
         onCreated={(c) => setChannels((prev) => [...prev, c])}
       />
+      <Modal open={telegramChannel !== null} title="Conectar Telegram" onClose={() => setTelegramChannel(null)}>
+        <form className="grid gap-3" onSubmit={connectBot}>
+          <label className="grid gap-1 text-sm font-medium">Token do bot
+            <Input name="token" type="password" required autoComplete="off" maxLength={120} />
+          </label>
+          {telegramError && <p role="alert" className="text-sm text-danger">{telegramError}</p>}
+          <Button type="submit" size="sm" className="justify-self-start" disabled={telegramBusy}>Conectar Telegram</Button>
+        </form>
+      </Modal>
+      {socialChannel && currentWorkspace && <ConnectMetaChannel
+        key={`${currentWorkspace.id}:${socialChannel.id}`}
+        channel={socialChannel} workspaceId={currentWorkspace.id} onClose={() => setSocialChannel(null)}
+        onConnected={(account) => {
+          setChannels((previous) => previous.map((item) => item.id === account.id ? account : item));
+          setSocialChannel(null);
+        }} />}
     </div>
   );
+}
+
+function ConnectMetaChannel({ channel, workspaceId, onClose, onConnected }: {
+  channel: ChannelAccount; workspaceId: string; onClose: () => void; onConnected: (channel: ChannelAccount) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const instagram = channel.channelType === "instagram";
+
+  async function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const accountId = String(data.get("account") ?? "").trim();
+    setBusy(true);
+    setError("");
+    try {
+      await metaSocialApi.connect(workspaceId, channel.id, {
+        object_type: instagram ? "instagram" : "page",
+        app_alias: String(data.get("application") ?? "").trim(),
+        account_id: accountId,
+        token: String(data.get("token") ?? ""),
+      });
+      onConnected({ ...channel, enabled: true, status: "active", externalAccountId: accountId });
+    } catch (reason) {
+      setError(flowError(reason, "Não foi possível conectar a conta Meta."));
+    } finally { setBusy(false); }
+  }
+
+  return <Modal open title={instagram ? "Conectar Instagram" : "Conectar Facebook"} onClose={() => !busy && onClose()}>
+    <form className="grid gap-3" onSubmit={connect}>
+      <p className="text-sm text-muted">{instagram
+        ? "Use o token de uma conta profissional autorizada no aplicativo Meta."
+        : "Use o token da Página que vai receber mensagens e comentários."}</p>
+      <label className="grid gap-1 text-sm font-medium">Aplicativo Meta
+        <Input name="application" required maxLength={63} autoComplete="off" />
+      </label>
+      <label className="grid gap-1 text-sm font-medium">{instagram ? "ID da conta profissional" : "ID da Página"}
+        <Input name="account" required inputMode="numeric" pattern="[0-9]+" maxLength={64} defaultValue={channel.externalAccountId ?? ""} />
+      </label>
+      <label className="grid gap-1 text-sm font-medium">Token de acesso
+        <Input name="token" type="password" required autoComplete="off" minLength={16} maxLength={2048} />
+      </label>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <Button type="submit" size="sm" className="justify-self-start" disabled={busy}>{busy ? "Conectando…" : "Conectar canal"}</Button>
+    </form>
+  </Modal>;
 }
 
 function WhatsAppSignup({ workspaceId, onAuthorized }: {
@@ -192,10 +282,10 @@ function CreateChannelModal({ open, onClose, workspaceId, onCreated }: {
       const r = await channelsApi.create(workspaceId, {
         display_name: name,
         channel_type: channelType,
-        provider,
-        external_account_id: isEvolution ? evoInstance : undefined,
-        phone_number_id: !isEvolution ? metaPhoneId : undefined,
-        waba_id: !isEvolution ? metaWabaId : undefined,
+        provider: channelType === "whatsapp" ? provider : undefined,
+        external_account_id: channelType === "whatsapp" && isEvolution ? evoInstance : undefined,
+        phone_number_id: channelType === "whatsapp" && !isEvolution ? metaPhoneId : undefined,
+        waba_id: channelType === "whatsapp" && !isEvolution ? metaWabaId : undefined,
       });
       const ch = r.data as ChannelAccount;
       // Upsert credentials
@@ -207,7 +297,9 @@ function CreateChannelModal({ open, onClose, workspaceId, onCreated }: {
             webhook_secret: evoWebhookSecret,
           }
         : { access_token: metaToken, app_secret: metaAppSecret };
-      await channelsApi.upsertCredential(workspaceId, ch.id, isEvolution ? "evolution" : "meta_cloud", creds);
+      if (channelType === "whatsapp") {
+        await channelsApi.upsertCredential(workspaceId, ch.id, isEvolution ? "evolution" : "meta_cloud", creds);
+      }
       onCreated(ch);
       onClose();
       setName(""); setEvoUrl(""); setEvoKey(""); setEvoInstance(""); setEvoWebhookSecret("");
@@ -231,19 +323,22 @@ function CreateChannelModal({ open, onClose, workspaceId, onCreated }: {
             <Label>Channel</Label>
             <Select value={channelType} onChange={(e) => setChannelType(e.target.value)}>
               <option value="whatsapp">WhatsApp</option>
+              <option value="telegram">Telegram</option>
+              <option value="instagram">Instagram</option>
+              <option value="facebook">Facebook e Messenger</option>
             </Select>
           </div>
-          <div className="flex flex-col gap-1.5">
+          {channelType === "whatsapp" && <div className="flex flex-col gap-1.5">
             <Label>Provider</Label>
             <Select value={provider} onChange={(e) => setProvider(e.target.value)}>
               <option value="evolution_baileys">Evolution API (Baileys)</option>
               <option value="evolution_cloud">Evolution API (Cloud)</option>
               <option value="meta_cloud">Meta Cloud API</option>
             </Select>
-          </div>
+          </div>}
         </div>
 
-        {isEvolution && (
+        {channelType === "whatsapp" && isEvolution && (
           <>
             <div className="flex flex-col gap-1.5">
               <Label>Evolution URL</Label>
@@ -264,7 +359,7 @@ function CreateChannelModal({ open, onClose, workspaceId, onCreated }: {
           </>
         )}
 
-        {provider === "meta_cloud" && (
+        {channelType === "whatsapp" && provider === "meta_cloud" && (
           <>
             <div className="flex flex-col gap-1.5">
               <Label>Access Token</Label>

@@ -1,5 +1,8 @@
 import axios, { type AxiosError } from "axios";
 import { clearAuthState, syncAuthTokens } from "@/stores/auth-store";
+import type { GoogleReviewLocation, ModerationCompany, ModerationRequest, ReclameAquiCompany, Review, ReviewProvider, ReviewReply } from "@/types/reputation";
+import type { FlowContextField } from "@/types/flow";
+import type { InvoiceTemplateBinding, OfficialTemplate, TemplateParameterPayload } from "@/lib/whatsapp-templates";
 
 function toCamelCase(key: string) {
   return key.replace(/_([a-z0-9])/g, (_, char: string) => char.toUpperCase());
@@ -76,6 +79,57 @@ export const authApi = {
     api.post<{ accessToken: string; refreshToken: string }>("/api/v1/auth/refresh", { refresh_token: refreshToken }),
 };
 
+export const securityApi = {
+  status: () => api.get("/api/v1/auth/2fa"),
+  setup: (password: string) => api.post("/api/v1/auth/2fa/setup", { password }),
+  enable: (code: string) => api.post("/api/v1/auth/2fa/enable", { code }),
+  regenerate: (password: string, code: string) => api.post("/api/v1/auth/2fa/recovery-codes", { password, code }),
+  disable: (password: string, code: string) => api.post("/api/v1/auth/2fa/disable", { password, code }),
+};
+
+export const assistApi = {
+  status: (ws: string) => api.get(`/api/v1/workspaces/${ws}/assist`),
+  settings: (ws: string, data: { enabled: boolean; model: string }) => api.put(`/api/v1/workspaces/${ws}/assist`, data),
+  knowledge: (ws: string) => api.get(`/api/v1/workspaces/${ws}/assist/knowledge`),
+  saveArticle: (ws: string, data: { title: string; content: string; approved: boolean }, id?: string) => id
+    ? api.put(`/api/v1/workspaces/${ws}/assist/knowledge/${id}`, data)
+    : api.post(`/api/v1/workspaces/${ws}/assist/knowledge`, data),
+  usage: (ws: string) => api.get(`/api/v1/workspaces/${ws}/assist/usage`),
+  draft: (ws: string, conv: string, kind: "reply" | "summary") =>
+    api.post(`/api/v1/workspaces/${ws}/conversations/${conv}/assist/draft`, { kind }),
+  feedback: (ws: string, conv: string, run: string, feedback: "used" | "dismissed") =>
+    api.post(`/api/v1/workspaces/${ws}/conversations/${conv}/assist/${run}/feedback`, { feedback }),
+};
+
+export const customerBillingApi = {
+  status: (ws: string) => api.get(`/api/v1/workspaces/${ws}/customer-billing`),
+  configure: (ws: string, mode: string, token: string) =>
+    api.put(`/api/v1/workspaces/${ws}/customer-billing`, { mode, token }),
+  list: (ws: string, conv: string) => api.get(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing`),
+  link: (ws: string, conv: string, id: string) =>
+    api.put(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/customer`, { id }),
+  invoice: (ws: string, conv: string, id: string) =>
+    api.put(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/invoices`, { id }),
+  payment: (ws: string, conv: string, invoice: string) =>
+    api.get(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/invoices/${invoice}/payment`),
+  authorizeFlowPayment: (ws: string, conv: string, invoiceId: string) =>
+    api.put<{ invoiceId: string }>(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/flow-payment`,
+      { invoice_id: invoiceId, permission_confirmed: true }),
+  revokeFlowPayment: (ws: string, conv: string) =>
+    api.delete(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/flow-payment`),
+  cadence: (ws: string, conv: string, invoice: string) =>
+    api.get(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/invoices/${invoice}/cadence`),
+  schedule: (ws: string, conv: string, invoice: string, data: {
+    recipient: string; days: number[]; permission_confirmed: true;
+    template: { id: string; name: string; language: string };
+    bindings?: InvoiceTemplateBinding[];
+  }) => api.put(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/invoices/${invoice}/cadence`, data),
+  pause: (ws: string, conv: string, invoice: string) =>
+    api.delete(`/api/v1/workspaces/${ws}/conversations/${conv}/customer-billing/invoices/${invoice}/cadence`),
+  webhookToken: (ws: string) => api.post(`/api/v1/workspaces/${ws}/customer-billing/webhook-token`),
+  notices: (ws: string, offset = 0) => api.get(`/api/v1/workspaces/${ws}/customer-billing/notices`, { params: { offset } }),
+};
+
 // ─── Users ────────────────────────────────────────────────────────────────────
 export const usersApi = {
   me: () => api.get("/api/v1/users/me"),
@@ -109,6 +163,8 @@ export const channelsApi = {
   list: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/channels`),
   signupAvailability: (wsId: string) => api.get(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/availability`),
   signupStart: (wsId: string) => api.post(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/start`),
+  connectTelegram: (wsId: string, channel: string, token: string) =>
+    api.post(`/api/v1/workspaces/${wsId}/channels/${channel}/telegram/connect`, { token }),
   signupComplete: (wsId: string, result: { state: string; code: string; waba_id: string; phone_number_id?: string }) =>
     api.post(`/api/v1/workspaces/${wsId}/channels/whatsapp-signup/complete`, result),
   create: (wsId: string, data: Record<string, unknown>) =>
@@ -119,6 +175,92 @@ export const channelsApi = {
     api.delete(`/api/v1/workspaces/${wsId}/channels/${channelId}`),
   upsertCredential: (wsId: string, channelId: string, credentialType: string, payload: Record<string, unknown>) =>
     api.put(`/api/v1/workspaces/${wsId}/channels/${channelId}/credentials`, { credential_type: credentialType, payload }),
+};
+
+export interface MetaPublicReply {
+  id: string;
+  content: string;
+  status: "draft" | "publishing" | "published" | "failed" | "unknown";
+  canPublish: boolean;
+  canReconcile: boolean;
+  publishBlocked: boolean;
+}
+
+function publicRepliesPath(ws: string, conversation: string) {
+  return `/api/v1/workspaces/${ws}/conversations/${conversation}/public-replies`;
+}
+
+export const metaSocialApi = {
+  connect: (ws: string, channel: string, body: { object_type: "page" | "instagram"; app_alias: string; account_id: string; token: string }) =>
+    api.post(`/api/v1/workspaces/${ws}/channels/${channel}/meta-social`, body),
+  list: (ws: string, conversation: string) =>
+    api.get<MetaPublicReply[]>(publicRepliesPath(ws, conversation)),
+  draft: (ws: string, conversation: string, content: string) =>
+    api.post<MetaPublicReply>(publicRepliesPath(ws, conversation), { content }),
+  discard: (ws: string, conversation: string, reply: string) =>
+    api.delete(`${publicRepliesPath(ws, conversation)}/${reply}`),
+  publish: (ws: string, conversation: string, reply: string) =>
+    api.post<MetaPublicReply>(`${publicRepliesPath(ws, conversation)}/${reply}/publish`, { confirmed_publication: true }),
+  reconcile: (ws: string, conversation: string, reply: string, providerReplyId: string) =>
+    api.post<MetaPublicReply>(`${publicRepliesPath(ws, conversation)}/${reply}/reconcile`, {
+      confirmed_publication: true,
+      provider_reply_id: providerReplyId,
+    }),
+};
+
+function reputationPath(workspace: string) {
+  return `/api/v1/workspaces/${workspace}/reputation`;
+}
+
+export const reputationApi = {
+  list: (workspace: string, provider: ReviewProvider | undefined, offset: number) =>
+    api.get<{ items: Review[]; nextOffset: number | null }>(`${reputationPath(workspace)}/reviews`, { params: { provider, offset } }),
+  detail: (workspace: string, review: string) =>
+    api.get<Review>(`${reputationPath(workspace)}/reviews/${review}`),
+  importReview: (workspace: string, data: {
+    provider: ReviewProvider; source_url: string; external_id: string; title?: string; author_name?: string; content?: string; rating?: number;
+  }) => api.post<Review>(`${reputationPath(workspace)}/reviews/import`, data),
+  draft: (workspace: string, review: string, content: string, revision: string | null) =>
+    api.put<ReviewReply>(`${reputationPath(workspace)}/reviews/${review}/reply`, { content, revision }),
+  discard: (workspace: string, review: string, revision: string) =>
+    api.delete(`${reputationPath(workspace)}/reviews/${review}/reply`, { params: { revision } }),
+  review: (workspace: string, review: string, revision: string, action: "approve" | "publish" | "confirm-external" | "reconcile") =>
+    api.post<ReviewReply>(`${reputationPath(workspace)}/reviews/${review}/reply/${action}`, { revision, confirmed: true }),
+  hugmeCompanies: (workspace: string) =>
+    api.get<ReclameAquiCompany[]>(`${reputationPath(workspace)}/reclame-aqui/companies`),
+  connectHugme: (workspace: string, company: string, body: { username: string; password: string }) =>
+    api.put<ReclameAquiCompany>(`${reputationPath(workspace)}/reclame-aqui/companies/${company}`, { ...body, confirmed: true }),
+  disconnectHugme: (workspace: string, company: string) =>
+    api.delete(`${reputationPath(workspace)}/reclame-aqui/companies/${company}`),
+  syncHugme: (workspace: string, company: string, page: number) => api.post<{ items: Review[]; nextPage: number | null }>(
+    `${reputationPath(workspace)}/reclame-aqui/companies/${company}/sync`, { page },
+  ),
+  requestModeration: (workspace: string, review: string, data: {
+    request_id: string; reason: number; message: string; migrate_to: string | null;
+  }, evidence?: File) => {
+    const endpoint = `${reputationPath(workspace)}/reviews/${review}/moderation`;
+    const body = { ...data, confirmed: true };
+    if (!evidence) return api.post<ModerationRequest>(endpoint, body);
+    const form = new FormData();
+    form.set("request", JSON.stringify(body));
+    form.set("file", evidence);
+    return api.post<ModerationRequest>(endpoint + "/with-evidence", form);
+  },
+  moderationCompanies: (workspace: string, review: string, query: string) =>
+    api.get<ModerationCompany[]>(`${reputationPath(workspace)}/reviews/${review}/moderation/companies`, { params: { query } }),
+  checkModeration: (workspace: string, review: string, requestId: string, confirmedAbsent: boolean) =>
+    api.post<ModerationRequest>(`${reputationPath(workspace)}/reviews/${review}/moderation/check`, {
+      request_id: requestId, confirmed_absent: confirmedAbsent, confirmed: true,
+    }),
+  locations: (workspace: string) => api.get<GoogleReviewLocation[]>(`${reputationPath(workspace)}/google/locations`),
+  connect: (workspace: string, location: string, body: {
+    account_id: string; client_id: string; client_secret: string; refresh_token: string;
+  }) => api.put<GoogleReviewLocation>(`${reputationPath(workspace)}/google/locations/${location}`, { ...body, confirmed: true }),
+  disconnect: (workspace: string, location: string) => api.delete(`${reputationPath(workspace)}/google/locations/${location}`),
+  sync: (workspace: string, location: string, token?: string) =>
+    api.post<{ items: Review[]; nextPageToken: string | null }>(`${reputationPath(workspace)}/google/locations/${location}/sync`, {
+      page_token: token ?? null,
+    }),
 };
 
 // ─── Contacts ─────────────────────────────────────────────────────────────────
@@ -211,10 +353,20 @@ export const messagesApi = {
     api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages/${messageId}`),
   list: (wsId: string, convId: string, params?: { page?: number; page_size?: number }) =>
     api.get(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages`, { params }),
-  send: (wsId: string, convId: string, data: { content?: string; type?: string; attachments?: unknown[]; is_note?: boolean }) =>
+  send: (wsId: string, convId: string, data: {
+    content?: string; type?: string; attachments?: unknown[]; is_note?: boolean;
+    template?: TemplateParameterPayload & {
+      id: string; name: string; language: string;
+      media_key?: string; url_suffixes?: string[];
+    };
+  }, requestId?: string) =>
     api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages`, data, {
-      headers: { "Idempotency-Key": globalThis.crypto?.randomUUID?.() },
+      headers: { "Idempotency-Key": requestId ?? globalThis.crypto?.randomUUID?.() },
     }),
+  templates: (wsId: string, convId: string, after?: string) =>
+    api.get<{ items: OfficialTemplate[]; after: string | null }>(
+      `/api/v1/workspaces/${wsId}/conversations/${convId}/messages/templates`, { params: { after } },
+    ),
   markRead: (wsId: string, convId: string) =>
     api.post(`/api/v1/workspaces/${wsId}/conversations/${convId}/messages/read`),
 };
@@ -389,6 +541,77 @@ export const flowsApi = {
     api.post(`/api/v1/workspaces/${wsId}/flows/${flowId}/activate`),
   deactivate: (wsId: string, flowId: string) =>
     api.post(`/api/v1/workspaces/${wsId}/flows/${flowId}/deactivate`),
+  preview: (wsId: string, flowId: string, data: {
+    message: string; replies: string[]; first_message: boolean; context?: Partial<Record<FlowContextField, boolean | null>>;
+  }) =>
+    api.post(`/api/v1/workspaces/${wsId}/flows/${flowId}/preview`, data),
+  executions: (wsId: string, flowId: string) =>
+    api.get(`/api/v1/workspaces/${wsId}/flows/${flowId}/executions`),
+};
+
+export const reportsApi = {
+  attendance: (workspaceId: string, days: number, signal?: AbortSignal) =>
+    api.get(`/api/v1/workspaces/${workspaceId}/reports/attendance`, { params: { days }, signal }),
+};
+
+export const commercialApi = {
+  stages: (id: string) => api.get(`/api/v1/workspaces/${id}/lead-stages`),
+  addStage: (id: string, data: { name: string; position: number }) =>
+    api.post(`/api/v1/workspaces/${id}/lead-stages`, data),
+  updateStage: (id: string, stage: string, data: { name?: string; position?: number; active?: boolean }) =>
+    api.patch(`/api/v1/workspaces/${id}/lead-stages/${stage}`, data),
+  leadBoard: (id: string, params: { outcome?: string; q?: string; limit: number }, signal: AbortSignal) =>
+    api.get<import("@/types/commercial").LeadBoardColumn[]>(`/api/v1/workspaces/${id}/leads/board`, { params, signal }),
+  stageLeads: (id: string, params: {
+    stage_id: string; outcome?: string; q?: string; cursor_updated_at: string; cursor_id: string; limit: number;
+  }) => api.get<import("@/types/commercial").Lead[]>(`/api/v1/workspaces/${id}/leads`, { params }),
+  conversion: (id: string, params?: { from?: string; to?: string }, signal?: AbortSignal) =>
+    api.get(`/api/v1/workspaces/${id}/leads/conversion`, { params, signal }),
+  leadHistory: (id: string, lead: string, offset = 0) =>
+    api.get(`/api/v1/workspaces/${id}/leads/${lead}/history`, { params: { offset } }),
+  leadInConversation: (id: string, conversation: string) =>
+    api.get(`/api/v1/workspaces/${id}/conversations/${conversation}/lead`),
+  addLead: (id: string, conversation: string, data: { stage_id?: string; source?: string }) =>
+    api.post(`/api/v1/workspaces/${id}/conversations/${conversation}/lead`, data),
+  updateLead: (id: string, lead: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${id}/leads/${lead}`, data),
+  groupTasks: (id: string, conversation: string, params?: { before_at?: string; before_id?: string; demand_id?: string }) =>
+    api.get<import("@/types/commercial").GroupTask[]>(
+      "/api/v1/workspaces/" + id + "/conversations/" + conversation + "/group-tasks", { params }),
+  addGroupTask: (id: string, conversation: string, data: {
+    request_id: string; source_message_id: string; title: string; owner_id: string | null;
+    demand_id: string | null; due_at: string | null;
+  }) => api.post("/api/v1/workspaces/" + id + "/conversations/" + conversation + "/group-tasks", data),
+  setGroupTaskStatus: (id: string, conversation: string, task: string, status: string) =>
+    api.patch("/api/v1/workspaces/" + id + "/conversations/" + conversation + "/group-tasks/" + task, { status }),
+  setGroupTaskDemand: (id: string, conversation: string, task: string, demandId: string | null) =>
+    api.patch<import("@/types/commercial").GroupTask>(
+      `/api/v1/workspaces/${id}/conversations/${conversation}/group-tasks/${task}`, { demand_id: demandId }),
+  demandInConversation: (id: string, conversation: string) =>
+    api.get(`/api/v1/workspaces/${id}/conversations/${conversation}/demand`),
+  addDemand: (id: string, conversation: string, data: Record<string, unknown>) =>
+    api.post(`/api/v1/workspaces/${id}/conversations/${conversation}/demand`, data),
+  updateDemand: (id: string, demand: string, data: Record<string, unknown>) =>
+    api.patch(`/api/v1/workspaces/${id}/demands/${demand}`, data),
+  conversationDemands: (id: string, conversation: string) =>
+    api.get<import("@/types/commercial").ConversationDemand[]>(
+      `/api/v1/workspaces/${id}/conversations/${conversation}/demands`),
+  addConversationDemand: (id: string, conversation: string, data: import("@/types/commercial").DemandFields & {
+    idempotency_key: string;
+  }) => api.post<import("@/types/commercial").ConversationDemand>(
+    `/api/v1/workspaces/${id}/conversations/${conversation}/demands`, data),
+  updateConversationDemand: (id: string, conversation: string, demand: string, data: import("@/types/commercial").DemandFields & {
+    status: import("@/types/commercial").DemandStatus;
+  }) => api.patch<import("@/types/commercial").ConversationDemand>(
+    `/api/v1/workspaces/${id}/conversations/${conversation}/demands/${demand}`, data),
+};
+
+export const webchatApi = {
+  sites: (id: string) => api.get(`/api/v1/workspaces/${id}/webchat/sites`),
+  addSite: (id: string, data: { channel_account_id: string; display_name: string; allowed_origins: string[] }) =>
+    api.post(`/api/v1/workspaces/${id}/webchat/sites`, data),
+  setActive: (id: string, site: string, active: boolean) =>
+    api.patch(`/api/v1/workspaces/${id}/webchat/sites/${site}`, { active }),
 };
 
 // ─── SLA ──────────────────────────────────────────────────────────────────────

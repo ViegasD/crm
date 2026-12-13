@@ -198,8 +198,8 @@ class CsatSurveyOut(BaseModel):
 
 
 class CsatPublicRespond(BaseModel):
-    score: int
-    feedback: str | None = None
+    score: int = Field(ge=1, le=5, strict=True)
+    feedback: str | None = Field(default=None, max_length=1200)
 
 
 # ── SLA override ────────────────────────────────────────────────────────────

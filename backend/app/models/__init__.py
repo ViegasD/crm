@@ -45,6 +45,26 @@ from app.models.sla import (  # noqa: F401
     SlaPolicy,
 )
 from app.models.flow import Flow, FlowExecution  # noqa: F401
+from app.models.assist import AssistRun, AssistSettings, KnowledgeEntry  # noqa: F401
+from app.models.privacy import PrivacyAttachmentPurge, PrivacyRequest, PrivacyRestoreFileBlock, PrivacySubject  # noqa: F401
+from app.models.meta_social import MetaPublicReply, MetaSocialBinding  # noqa: F401
+from app.models.reputation import (  # noqa: F401
+    ReputationGoogleLocation, ReputationModerationRequest, ReputationReclameAquiCompany, ReputationReply, ReputationReview,
+)
+from app.models.service_operations import ErpServiceLink, InternalServiceStatus, ServiceAppointment, ServiceOperationEvent  # noqa: F401
+from app.models.webchat_continuity import WebchatContinuity  # noqa: F401
+from app.models.customer_billing import (  # noqa: F401
+    BillingCustomer, CustomerBillingConnection, CustomerInvoice, InvoiceCadence, InvoiceFlowPermission, InvoiceNotice,
+    InvoiceProviderEvent,
+)
+from app.models.contact_identity import ContactIdentityLink  # noqa: F401
+from app.models.document_request import DocumentRequest  # noqa: F401
+from app.models.service_booking import ServiceBookingRequest, ServiceBookingSlot  # noqa: F401
+from app.models.social_media import SocialMediaDownload  # noqa: F401
+from app.models.campaign import Campaign, CampaignPermission, CampaignTarget  # noqa: F401
+from app.models.commercial import Demand, GroupTask, Lead, LeadStage  # noqa: F401
+from app.models.two_factor import UserTwoFactor  # noqa: F401
+from app.models import webchat  # noqa: F401
 from app.models.bot import BotConfig, BotConfigCapability  # noqa: F401
 from app.models.stage9_extras import (  # noqa: F401
     BusinessHoliday,

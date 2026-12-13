@@ -6,15 +6,17 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import require_workspace_member
+from app.core.dependencies import require_roles, require_workspace_member
 from app.core.encryption import encrypt_payload
 from app.models.channel import ChannelAccount, ChannelCredential
-from app.models.enums import ChannelAccountStatus, WhatsAppProvider
+from app.models.enums import ChannelAccountStatus, ChannelType, WhatsAppProvider
 from app.models.workspace import User
 from app.schemas.channel import ChannelAccountCreate, ChannelAccountOut, ChannelAccountUpdate, CredentialUpsert
 from app.services.shared_whatsapp import META_SIGNUP_MARKER, managed_signup
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/channels", tags=["channels"])
+require_channel_admin = require_roles("admin")
+VERIFIED_CHANNEL_TYPES = {ChannelType.telegram, ChannelType.facebook, ChannelType.instagram}
 
 
 def _apply_capabilities(account: ChannelAccount) -> None:
@@ -45,6 +47,10 @@ async def create_channel(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    if body.channel_type in VERIFIED_CHANNEL_TYPES:
+        await require_channel_admin(workspace_id, current_user, db)
+        if body.provider or body.phone_number_id or body.waba_id or body.external_account_id or body.phone_number:
+            raise HTTPException(422, "Use o formulário de conexão deste canal.")
     if body.external_account_id == META_SIGNUP_MARKER:
         raise HTTPException(422, "Conecte o número pelo login da Meta")
     if body.provider == WhatsAppProvider.meta_cloud and body.phone_number_id:
@@ -69,6 +75,9 @@ async def create_channel(
         sector_id=body.sector_id,
     )
     _apply_capabilities(account)
+    if account.channel_type in VERIFIED_CHANNEL_TYPES:
+        account.status = ChannelAccountStatus.disconnected
+        account.enabled = False
     db.add(account)
     await db.flush()
     return account
@@ -110,6 +119,10 @@ async def update_channel(
     account = await db.get(ChannelAccount, channel_id)
     if not account or account.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Channel not found")
+    if account.channel_type in VERIFIED_CHANNEL_TYPES:
+        await require_channel_admin(workspace_id, current_user, db)
+        if body.enabled and account.status != ChannelAccountStatus.active:
+            raise HTTPException(409, "Reconecte o canal pelo formulário de conexão.")
     if managed_signup(account) and body.enabled and account.status != ChannelAccountStatus.active:
         raise HTTPException(409, "Conecte o número pela Meta novamente")
     for field, val in body.model_dump(exclude_none=True).items():
@@ -127,7 +140,9 @@ async def delete_channel(
     account = await db.get(ChannelAccount, channel_id, with_for_update=True)
     if not account or account.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Channel not found")
-    if managed_signup(account):
+    if account.channel_type in VERIFIED_CHANNEL_TYPES:
+        await require_channel_admin(workspace_id, current_user, db)
+    if managed_signup(account) or account.channel_type in VERIFIED_CHANNEL_TYPES:
         account.enabled = False
         account.status = ChannelAccountStatus.disconnected
     else:
@@ -148,6 +163,8 @@ async def upsert_credential(
         raise HTTPException(status_code=404, detail="Channel not found")
     if managed_signup(account):
         raise HTTPException(409, "Renove a autorização pelo login da Meta")
+    if account.channel_type in VERIFIED_CHANNEL_TYPES or body.credential_type == "telegram_bot":
+        raise HTTPException(409, "Use o formulário de conexão deste canal.")
 
     result = await db.execute(
         select(ChannelCredential).where(

@@ -1,4 +1,5 @@
 "use client";
+import { flowError } from "@/lib/flow-errors";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -90,9 +91,9 @@ export function ConversationHeader({ workspaceId, conversation }: Props) {
 
   return (
     <div className="shrink-0 border-b border-border bg-white px-4 py-2.5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Link href={`/contacts/${conversation.contactId}`} className="font-semibold text-slate-900 hover:text-primary">{displayName}</Link>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Link href={`/contacts/${conversation.contactId}`} className="min-w-0 break-words font-semibold text-slate-900 hover:text-primary">{displayName}</Link>
           <Badge status={conversation.status}>{conversation.status}</Badge>
           {conversation.slaStatus && conversation.slaStatus !== "ok" && (
             <Badge status={conversation.slaStatus}>SLA {conversation.slaStatus}</Badge>
@@ -103,7 +104,7 @@ export function ConversationHeader({ workspaceId, conversation }: Props) {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <div className="relative">
             <Button
               variant="outline"
@@ -115,7 +116,7 @@ export function ConversationHeader({ workspaceId, conversation }: Props) {
               <Wand2 className="h-3.5 w-3.5" /> Macro <ChevronDown className="h-3 w-3" />
             </Button>
             {macroMenuOpen && macros.length > 0 && (
-              <div className="absolute right-0 top-full z-30 mt-1 max-h-64 w-64 overflow-y-auto rounded-md border border-border bg-white shadow-lg">
+              <div className="absolute left-0 top-full z-30 mt-1 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-white shadow-lg lg:left-auto lg:right-0">
                 {macros.map((m) => (
                   <button
                     key={m.id}
@@ -176,16 +177,19 @@ export function ConversationHeader({ workspaceId, conversation }: Props) {
         onSnoozed={(until) => upsertConversation({ ...conversation, snoozedUntil: until })}
       />
       <ResolveModal
+        key={`${conversation.id}:${resolveOpen}`}
         open={resolveOpen}
         onClose={() => setResolveOpen(false)}
         workspaceId={workspaceId}
+        canSendSurvey={Boolean(conversation.csatAvailable)}
+        saving={resolving}
         onConfirm={async (payload) => {
           setResolving(true);
           try {
             await setStatus("resolved", payload);
+            setResolveOpen(false);
           } finally {
             setResolving(false);
-            setResolveOpen(false);
           }
         }}
       />
@@ -514,24 +518,35 @@ function ResolveModal({
   open,
   onClose,
   workspaceId,
+  canSendSurvey,
+  saving,
   onConfirm,
 }: {
   open: boolean;
   onClose: () => void;
   workspaceId: string;
+  canSendSurvey: boolean;
+  saving: boolean;
   onConfirm: (payload: Record<string, unknown>) => Promise<void>;
 }) {
   const [reasons, setReasons] = useState<ServiceReason[]>([]);
   const [reasonId, setReasonId] = useState("");
   const [note, setNote] = useState("");
+  const [sendSurvey, setSendSurvey] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
     serviceReasonsApi.list(workspaceId, { active: true }).then((r) => setReasons(r.data ?? []));
   }, [open, workspaceId]);
 
-  function submit() {
-    onConfirm({ service_reason_id: reasonId || null, resolve_note: note || null });
+  async function submit() {
+    setError("");
+    try {
+      await onConfirm({ service_reason_id: reasonId || null, resolve_note: note || null, send_csat: canSendSurvey && sendSurvey });
+    } catch (reason) {
+      setError(flowError(reason, "Não foi possível encerrar esta conversa."));
+    }
   }
 
   return (
@@ -563,11 +578,16 @@ function ResolveModal({
             placeholder="Optional note about the resolution"
           />
         </div>
+        {canSendSurvey && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={sendSurvey} onChange={(event) => setSendSurvey(event.target.checked)} />
+          Enviar pesquisa de satisfação pelo WhatsApp
+        </label>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
-          <Button variant="outline" type="button" onClick={onClose}>
+          <Button variant="outline" type="button" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={submit}>Resolve</Button>
+          <Button onClick={submit} loading={saving}>Resolve</Button>
         </div>
       </div>
     </Modal>

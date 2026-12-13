@@ -9,32 +9,39 @@ class ConnectionManager:
     """Per-workspace WebSocket room manager."""
 
     def __init__(self):
-        # workspace_id -> set of WebSocket connections
-        self._rooms: dict[str, set[WebSocket]] = defaultdict(set)
+        self._rooms: dict[str, dict[WebSocket, UUID]] = defaultdict(dict)
 
-    async def connect(self, workspace_id: str, websocket: WebSocket) -> None:
+    async def connect(self, workspace_id: str, websocket: WebSocket, user_id: UUID) -> None:
         await websocket.accept()
-        self._rooms[workspace_id].add(websocket)
+        self._rooms[workspace_id][websocket] = user_id
 
     def disconnect(self, workspace_id: str, websocket: WebSocket) -> None:
-        self._rooms[workspace_id].discard(websocket)
-        if not self._rooms[workspace_id]:
-            del self._rooms[workspace_id]
+        room = self._rooms.get(workspace_id)
+        if room is not None:
+            room.pop(websocket, None)
+            if not room:
+                self._rooms.pop(workspace_id, None)
 
-    async def broadcast(self, workspace_id: str, payload: dict) -> None:
-        """Send a JSON payload to all connections in a workspace room."""
-        dead: list[WebSocket] = []
-        for ws in list(self._rooms.get(workspace_id, [])):
+    def users(self, workspace_id: str) -> set[UUID]:
+        return set(self._rooms.get(workspace_id, {}).values())
+
+    async def broadcast(self, workspace_id: str, payload: dict, *, recipients: set[UUID] | None = None) -> None:
+        """Send a JSON payload to the selected connections in a workspace room."""
+        try:
+            text = json.dumps(payload)
+        except (TypeError, ValueError):
+            return
+        for ws, user_id in list(self._rooms.get(workspace_id, {}).items()):
+            if recipients is not None and user_id not in recipients:
+                continue
             try:
-                await ws.send_text(json.dumps(payload))
+                await ws.send_text(text)
             except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(workspace_id, ws)
+                self.disconnect(workspace_id, ws)
 
-    async def send_to(self, workspace_id: str, user_id: str, payload: dict) -> None:
-        """Placeholder for targeted sends (requires per-user tracking if needed)."""
-        await self.broadcast(workspace_id, payload)
+    async def resync(self):
+        for workspace_id in list(self._rooms):
+            await self.broadcast(workspace_id, {"type": "workspace.resync"})
 
 
 manager = ConnectionManager()

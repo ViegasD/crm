@@ -32,6 +32,7 @@ import {
 
 import { contactsApi } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { channelLabel } from "./identity-links";
 
 type TimelineItem =
   | {
@@ -39,8 +40,8 @@ type TimelineItem =
       ts: string;
       id: string;
       direction: "inbound" | "outbound";
-      sender_type: string | null;
-      sender_id: string | null;
+      senderType: string | null;
+      senderId: string | null;
       type: string | null;
       content: string | null;
       attachments: unknown[];
@@ -50,27 +51,29 @@ type TimelineItem =
       ts: string;
       id: string;
       type: string;
-      actor_id: string | null;
-      actor_type: string | null;
+      actorId: string | null;
+      actorType: string | null;
       payload: Record<string, unknown>;
     };
 
 interface TimelineConversation {
   id: string;
-  channel_account_id: string;
-  sector_id: string | null;
-  assignee_id: string | null;
+  channelAccountId: string;
+  channelType?: string;
+  verifiedLink?: boolean;
+  sectorId: string | null;
+  assigneeId: string | null;
   status: string | null;
   priority: string | null;
-  is_active: boolean;
-  opened_at: string | null;
-  resolved_at: string | null;
-  resolve_note: string | null;
+  isActive: boolean;
+  openedAt: string | null;
+  resolvedAt: string | null;
+  resolveNote: string | null;
   items: TimelineItem[];
 }
 
 interface TimelineResponse {
-  contact_id: string;
+  contactId: string;
   conversations: TimelineConversation[];
 }
 
@@ -100,7 +103,6 @@ export function ContactTimelineDrawer({
     try {
       const r = await contactsApi.timeline(workspaceId, contactId, {
         active_conversation_id: activeConversationId,
-        channel_account_id: channelFilter || undefined,
       });
       setData(r.data as TimelineResponse);
     } catch (e) {
@@ -113,23 +115,23 @@ export function ContactTimelineDrawer({
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, contactId, activeConversationId, channelFilter]);
+  }, [workspaceId, contactId, activeConversationId]);
 
   const channels = useMemo(() => {
-    const set = new Set<string>();
-    data?.conversations.forEach((c) => set.add(c.channel_account_id));
-    return Array.from(set);
+    const labels = new Map<string, string>();
+    data?.conversations.forEach((c) => labels.set(c.channelAccountId, channelLabel(c.channelType)));
+    return Array.from(labels.entries());
   }, [data]);
 
   // Newest first → oldest last is more useful when scrolling history;
   // the central line keeps the same shape either way.
   const conversations = useMemo(
-    () => (data?.conversations ?? []).slice().sort((a, b) => {
-      const at = a.opened_at ?? "";
-      const bt = b.opened_at ?? "";
+    () => (data?.conversations ?? []).filter((c) => !channelFilter || c.channelAccountId === channelFilter).sort((a, b) => {
+      const at = a.openedAt ?? "";
+      const bt = b.openedAt ?? "";
       return bt.localeCompare(at);
     }),
-    [data],
+    [channelFilter, data],
   );
 
   return (
@@ -184,9 +186,9 @@ export function ContactTimelineDrawer({
                 className="h-7 rounded-md border border-border bg-white px-2"
               >
                 <option value="">Todos</option>
-                {channels.map((c) => (
-                  <option key={c} value={c}>
-                    {c.slice(0, 8)}…
+                {channels.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label} · {id.slice(0, 8)}
                   </option>
                 ))}
               </select>
@@ -244,17 +246,18 @@ function ProtocolBlock({ conv }: { conv: TimelineConversation }) {
       <div className="relative mb-4 flex flex-col items-center">
         <div
           className={`rounded-lg border px-4 py-2 text-center shadow-sm ${
-            conv.is_active
+            conv.isActive
               ? "border-primary bg-primary/5"
               : "border-border bg-white"
           }`}
         >
           <div className="text-sm font-semibold text-slate-900">
-            {protocolLabel(conv)}
+            {protocolLabel(conv)} · {channelLabel(conv.channelType)}
           </div>
           <div className="text-[11px] text-muted">
-            {formatTs(conv.opened_at)}
-            {conv.is_active && (
+            {formatTs(conv.openedAt)}
+            {conv.verifiedLink && <span> · Canal vinculado</span>}
+            {conv.isActive && (
               <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
                 Atual
               </span>
@@ -283,12 +286,12 @@ function ProtocolBlock({ conv }: { conv: TimelineConversation }) {
       </ol>
 
       {/* Resolved footer */}
-      {conv.resolved_at && (
+      {conv.resolvedAt && (
         <div className="mt-4 flex flex-col items-center">
           <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-700">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Resolvido — {formatTs(conv.resolved_at)}
-            {conv.resolve_note ? ` · "${conv.resolve_note}"` : ""}
+            Resolvido — {formatTs(conv.resolvedAt)}
+            {conv.resolveNote ? ` · "${conv.resolveNote}"` : ""}
           </div>
         </div>
       )}
@@ -395,8 +398,8 @@ function BubbleFooter({
 
 function authorLabel(item: Extract<TimelineItem, { kind: "message" }>): string {
   if (item.direction === "inbound") return "Cliente";
-  if (item.sender_type === "agent") return "Agente";
-  if (item.sender_type === "bot") return "Bot";
+  if (item.senderType === "agent") return "Agente";
+  if (item.senderType === "bot") return "Bot";
   return "Sistema";
 }
 
@@ -414,7 +417,7 @@ function describeEvent(
     case "auto_reopened":
       return {
         Icon: RotateCcw,
-        label: `Reaberto automaticamente (${(p.policy_mode as string) ?? "janela"})`,
+        label: `Reaberto automaticamente (${(p.policyMode as string) ?? "janela"})`,
       };
     case "auto_resolved":
       return { Icon: CheckCircle2, label: "Resolvido por inatividade" };
@@ -432,7 +435,7 @@ function describeEvent(
     case "label_added":
       return {
         Icon: Tag,
-        label: `Etiqueta adicionada${p.label_name ? `: ${p.label_name}` : ""}`,
+        label: `Etiqueta adicionada${p.labelName ? `: ${p.labelName}` : ""}`,
       };
     case "label_removed":
       return { Icon: Tag, label: "Etiqueta removida" };
@@ -441,12 +444,12 @@ function describeEvent(
     case "mention":
       return {
         Icon: UserPlus,
-        label: `Menção a ${p.mentioned_user_name ?? "alguém"}`,
+        label: `Menção a ${p.mentionedUserName ?? "alguém"}`,
       };
     case "template_sent":
       return {
         Icon: Send,
-        label: `Template enviado${p.template_name ? `: ${p.template_name}` : ""}`,
+        label: `Template enviado${p.templateName ? `: ${p.templateName}` : ""}`,
       };
     case "sla_at_risk":
     case "sla_violated":

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from app.core.database import get_db
 from app.core.dependencies import require_workspace_member
 from app.core.request_meta import client_ip, user_agent
 from app.models.catalog import ConversationSnooze, ConversationView, TransferReason
+from app.models.channel import ChannelAccount
 from app.models.contact import Contact, ContactPhone
 from app.models.conversation import (
     Conversation,
@@ -18,7 +20,7 @@ from app.models.conversation import (
     Label,
     Message,
 )
-from app.models.enums import ConvEventType
+from app.models.enums import ConvEventType, ConversationStatus
 from app.models.workspace import User
 from app.schemas.conversation import (
     ConversationBulkAddParticipant,
@@ -37,10 +39,11 @@ from app.schemas.conversation import (
     UserInline,
 )
 from app.services.conversation_service import (
-    get_conversation_or_404,
+    get_visible_conversation_or_404,
     list_conversations,
     transfer_conversation,
     update_conversation,
+    validate_assignment_recipient,
 )
 from app.services.security_audit_service import log_security_event
 
@@ -71,6 +74,10 @@ def _format_last_message_preview(message: Message | None) -> str | None:
 
 
 async def _conversation_out(db: AsyncSession, conv: Conversation) -> ConversationOut:
+    from app.services.csat_service import available as csat_available
+    from app.services.group_tasks import group_tasks_available
+    from app.services.shared_whatsapp import enrolled, inbound_peer
+
     contact = await db.get(Contact, conv.contact_id)
     phone_result = await db.execute(
         select(ContactPhone)
@@ -105,6 +112,9 @@ async def _conversation_out(db: AsyncSession, conv: Conversation) -> Conversatio
         select(ConversationSnooze).where(ConversationSnooze.conversation_id == conv.id)
     )).scalar_one_or_none()
 
+    channel = await db.get(ChannelAccount, conv.channel_account_id)
+    shared = bool(channel and channel.workspace_id == conv.workspace_id and enrolled(channel))
+    _, window_until = inbound_peer(conv) if shared else (None, None)
     return ConversationOut(
         id=conv.id,
         workspace_id=conv.workspace_id,
@@ -130,6 +140,14 @@ async def _conversation_out(db: AsyncSession, conv: Conversation) -> Conversatio
         assignee_name=assignee_name,
         labels=labels,
         snoozed_until=snooze.until if snooze else None,
+        meta_social_mode=(conv.channel_meta or {}).get("meta_social_mode"),
+        channel_type=channel.channel_type.value if channel and channel.workspace_id == conv.workspace_id else None,
+        csat_available=conv.status != ConversationStatus.resolved and await csat_available(db, conv),
+        whatsapp_shared=shared,
+        linked_webchat=(conv.channel_meta or {}).get("webchat_continuity") is True,
+        webchat_capture_available=(conv.channel_meta or {}).get("webchat_lead_capture") is True,
+        group_tasks_available=group_tasks_available(conv, channel),
+        whatsapp_window_until=datetime.fromtimestamp(window_until, timezone.utc) if window_until else None,
     )
 
 
@@ -194,7 +212,7 @@ async def get_conv(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    conv = await get_conversation_or_404(db, workspace_id, conversation_id)
+    conv = await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
     return await _conversation_out(db, conv)
 
 
@@ -262,7 +280,7 @@ async def list_events(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
     result = await db.execute(
         select(ConversationEvent, User)
         .outerjoin(User, User.id == ConversationEvent.actor_id)
@@ -289,7 +307,7 @@ async def list_participants(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
     result = await db.execute(
         select(ConversationParticipant, User)
         .join(User, User.id == ConversationParticipant.user_id)
@@ -318,7 +336,8 @@ async def add_participant(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id, lock=True)
+    await validate_assignment_recipient(db, workspace_id, body.user_id)
     result = await db.execute(
         select(ConversationParticipant).where(
             ConversationParticipant.workspace_id == workspace_id,
@@ -367,7 +386,7 @@ async def remove_participant(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id, lock=True)
     result = await db.execute(
         select(ConversationParticipant).where(
             ConversationParticipant.workspace_id == workspace_id,
@@ -403,8 +422,9 @@ async def bulk_label(
     if not label or label.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Label not found")
     for conv_id in body.conversation_ids:
-        conv = await db.get(Conversation, conv_id)
-        if not conv or conv.workspace_id != workspace_id:
+        try:
+            await get_visible_conversation_or_404(db, workspace_id, conv_id, current_user.id, lock=True)
+        except HTTPException:
             continue
         existing = await db.execute(
             select(ConversationLabel).where(
@@ -495,9 +515,11 @@ async def bulk_add_participant(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    await validate_assignment_recipient(db, workspace_id, body.user_id)
     for conv_id in body.conversation_ids:
-        conv = await db.get(Conversation, conv_id)
-        if not conv or conv.workspace_id != workspace_id:
+        try:
+            await get_visible_conversation_or_404(db, workspace_id, conv_id, current_user.id, lock=True)
+        except HTTPException:
             continue
         existing = await db.execute(
             select(ConversationParticipant).where(
@@ -526,6 +548,8 @@ async def bulk_add_participant(
 
 
 async def _broadcast_update(workspace_id: UUID, conv) -> None:
+    if conv.is_private:
+        return
     from app.websocket.manager import manager
     await manager.broadcast(
         str(workspace_id),

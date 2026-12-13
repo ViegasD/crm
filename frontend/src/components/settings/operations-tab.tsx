@@ -1382,6 +1382,11 @@ function OutboundPanel() {
 
 // ── CSAT ───────────────────────────────────────────────────────────────────
 
+const csatDeliveryText: Record<string, string> = {
+  queued: "Na fila", sent: "Enviada", delivered: "Entregue", read: "Lida", failed: "Falhou",
+  unknown: "Sem confirmação", unverified: "Sem confirmação", responded: "Respondida",
+};
+
 function CsatPanel() {
   const { currentWorkspace } = useAuthStore();
   const [data, setData] = useState<CsatSummary | null>(null);
@@ -1400,7 +1405,7 @@ function CsatPanel() {
     <div>
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <p className="text-sm text-muted">CSAT surveys dispatched on conversation resolve.</p>
+          <p className="text-sm text-muted">Pesquisas solicitadas ao encerrar a conversa.</p>
           {data?.averageScore != null && (
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">
               avg {data.averageScore}/5
@@ -1416,12 +1421,12 @@ function CsatPanel() {
           Only responded
         </label>
       </div>
-      <div className="overflow-hidden rounded-lg border border-border bg-white">
+      <div className="overflow-x-auto rounded-lg border border-border bg-white">
         <table className="w-full text-sm">
           <thead className="bg-surface-2 text-xs uppercase text-muted">
             <tr>
               <th className="px-3 py-2 text-left">Conversation</th>
-              <th className="px-3 py-2 text-left">Sent</th>
+              <th className="px-3 py-2 text-left">Envio</th>
               <th className="px-3 py-2 text-left">Score</th>
               <th className="px-3 py-2 text-left">Feedback</th>
             </tr>
@@ -1430,7 +1435,10 @@ function CsatPanel() {
             {(data?.items ?? []).map((item) => (
               <tr key={item.id} className="border-t border-border">
                 <td className="px-3 py-2 font-mono text-xs">{item.conversationId.slice(0, 8)}</td>
-                <td className="px-3 py-2 text-xs text-muted">{new Date(item.sentAt).toLocaleString()}</td>
+                <td className="px-3 py-2 text-xs text-muted">
+                  {csatDeliveryText[item.deliveryStatus] ?? "Pendente"}
+                  <div>{new Date(item.sentAt).toLocaleString()}</div>
+                </td>
                 <td className="px-3 py-2">
                   {item.score != null ? (
                     <span

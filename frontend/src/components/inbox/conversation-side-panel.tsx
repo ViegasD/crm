@@ -7,6 +7,13 @@ import { Avatar } from "@/components/ui/avatar";
 import { Clock3, FileText, GitBranch, Plus, Trash2, Users } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ContactTimelineDrawer } from "./contact-timeline-drawer";
+import { CommercialContext } from "./commercial-context";
+import { CustomerBillingContext } from "./customer-billing-context";
+import { ServiceOperations } from "./service-operations";
+import { WebchatContinuity } from "./webchat-continuity";
+import { IdentityLinks } from "./identity-links";
+import { DocumentRequests } from "./document-requests";
+import { useAuthStore } from "@/stores/auth-store";
 
 interface Props {
   workspaceId: string;
@@ -18,6 +25,13 @@ interface Props {
    */
   contactId?: string;
   contactName?: string;
+  compactView?: boolean;
+  whatsappShared?: boolean;
+  linkedWebchat?: boolean;
+  webchatCaptureAvailable?: boolean;
+  groupTasksAvailable?: boolean;
+  resolved?: boolean;
+  identityEligible?: boolean;
 }
 
 export function ConversationSidePanel({
@@ -25,6 +39,13 @@ export function ConversationSidePanel({
   conversationId,
   contactId,
   contactName,
+  compactView = false,
+  whatsappShared = false,
+  linkedWebchat = false,
+  webchatCaptureAvailable = false,
+  groupTasksAvailable = false,
+  resolved = false,
+  identityEligible = false,
 }: Props) {
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(true);
@@ -32,6 +53,8 @@ export function ConversationSidePanel({
   const [participants, setParticipants] = useState<ConversationParticipant[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [pickerUserId, setPickerUserId] = useState("");
+  const userId = useAuthStore((state) => state.user?.id);
+  const ownRole = members.find((member) => member.userId === userId)?.role;
 
   useEffect(() => {
     conversationsApi.events(workspaceId, conversationId).then((r) => setEvents(r.data ?? []));
@@ -70,7 +93,20 @@ export function ConversationSidePanel({
   }
 
   return (
-    <aside className="hidden w-80 shrink-0 border-l border-border bg-white xl:flex xl:flex-col">
+    <aside className={`${compactView ? "flex w-full flex-1 flex-col md:w-0" : "hidden"} min-h-0 overflow-y-auto bg-white xl:flex xl:w-80 xl:flex-none xl:flex-col xl:border-l xl:border-border`}>
+      <CommercialContext key={`commercial:${workspaceId}:${conversationId}`} workspaceId={workspaceId} conversationId={conversationId} members={members} groupTasksAvailable={groupTasksAvailable} webchatCaptureAvailable={webchatCaptureAvailable} />
+      <ServiceOperations key={`service:${workspaceId}:${conversationId}`} workspaceId={workspaceId} conversationId={conversationId} members={members} admin={ownRole === "admin"} />
+      {whatsappShared && (
+        <DocumentRequests key={`documents:${workspaceId}:${conversationId}`}
+          workspaceId={workspaceId} conversationId={conversationId} />
+      )}
+      {(whatsappShared || linkedWebchat) && <WebchatContinuity key={`continuity:${workspaceId}:${conversationId}`}
+        workspaceId={workspaceId} conversationId={conversationId} mayInvite={whatsappShared && !resolved} />}
+      {(ownRole === "admin" || ownRole === "supervisor") && <CustomerBillingContext key={conversationId} workspace={workspaceId} conversation={conversationId} />}
+      {identityEligible && (ownRole === "admin" || ownRole === "supervisor") && (
+        <IdentityLinks key={`identity:${workspaceId}:${conversationId}`}
+          workspaceId={workspaceId} conversationId={conversationId} resolved={resolved} />
+      )}
       <section className="border-b border-border p-4">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
           <Users className="h-4 w-4" /> Participants
@@ -211,6 +247,7 @@ function describeEvent(event: ConversationEvent, userById: Map<string, Workspace
   const nameFor = (id: string | null | undefined): string | undefined =>
     id ? userById.get(id)?.user?.name ?? id : undefined;
   switch (event.type) {
+    case "group_task_changed": return "Tarefa de grupo atualizada";
     case "opened":
       return "opened the conversation";
     case "resolved":

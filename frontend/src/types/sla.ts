@@ -236,6 +236,7 @@ export interface CsatSummary {
     score?: number | null;
     feedback?: string | null;
     sentAt: string;
+    deliveryStatus: string;
     respondedAt?: string | null;
   }>;
   averageScore?: number | null;

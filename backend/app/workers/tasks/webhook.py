@@ -10,7 +10,6 @@ process_webhook_event  — processes a single stored webhook event.
     since the event was already verified on first receipt), and calls
     persist_normalized_event for each parsed NormalizedEvent.
 """
-import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -22,6 +21,8 @@ from app.models.enums import WebhookEventStatus, WhatsAppProvider
 from app.models.webhook import WebhookEvent
 from app.services.message_service import persist_normalized_event
 from app.services.webhook_service import update_event_status
+from app.websocket.events import MessageChange, notify
+from app.workers.async_runner import run_async
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 @celery_app.task(name="app.workers.tasks.webhook.replay_stale_webhook_events")
 def replay_stale_webhook_events() -> None:
     """Find received events < 1 h old and dispatch individual replay tasks."""
-    asyncio.run(_find_and_dispatch())
+    run_async(_find_and_dispatch())
 
 
 async def _find_and_dispatch() -> None:
@@ -66,7 +67,7 @@ async def _find_and_dispatch() -> None:
 def process_webhook_event(self, we_id_str: str) -> None:
     """Re-process a single webhook event by its UUID."""
     try:
-        asyncio.run(_process_one(UUID(we_id_str)))
+        run_async(_process_one(UUID(we_id_str)))
     except Exception as exc:
         logger.error("process_webhook_event failed we_id=%s: %s", we_id_str, exc)
         raise self.retry(exc=exc)
@@ -151,5 +152,10 @@ async def _run_event(we_id: UUID) -> None:
         event.workspace_id = str(account.workspace_id)
         event.channel_account_id = str(account.id)
         async with AsyncSessionLocal() as session:
-            await persist_normalized_event(session, account, event)
+            message = await persist_normalized_event(session, account, event)
+            if message:
+                await session.execute(notify(MessageChange(
+                    type="message.updated" if event.event_type == "message.status" else "message.new",
+                    workspace_id=message.workspace_id, conversation_id=message.conversation_id, message_id=message.id,
+                )))
             await session.commit()

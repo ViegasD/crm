@@ -12,9 +12,9 @@ from app.models.conversation import Message, MessageIdentity
 from app.models.enums import SenderType
 from app.models.workspace import User
 from app.schemas.message import MessageOut, SendMessageRequest, serialize_message_out
-from app.services.conversation_service import get_conversation_or_404
+from app.services.conversation_service import get_visible_conversation_or_404
 from app.services.message_service import send_agent_message
-from app.services.shared_whatsapp import enrolled, queue_message
+from app.services.whatsapp_templates import list_approved_templates
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/conversations/{conversation_id}/messages",
@@ -31,8 +31,8 @@ async def list_messages(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
-    q = select(Message).where(Message.conversation_id == conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
+    q = select(Message).where(Message.workspace_id == workspace_id, Message.conversation_id == conversation_id)
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
     q = q.order_by(Message.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
     items = (await db.execute(q)).scalars().all()
@@ -44,6 +44,21 @@ async def list_messages(
     }
 
 
+@router.get("/templates")
+async def get_templates(
+    workspace_id: UUID,
+    conversation_id: UUID,
+    current_user: Annotated[User, Depends(require_workspace_member)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    after: str | None = Query(default=None, max_length=512),
+):
+    conversation = await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
+    channel = await db.scalar(select(ChannelAccount).where(
+        ChannelAccount.id == conversation.channel_account_id, ChannelAccount.workspace_id == workspace_id,
+    ))
+    return await list_approved_templates(db, channel, after=after)
+
+
 @router.get("/{message_id}", response_model=MessageOut)
 async def get_message(
     workspace_id: UUID,
@@ -52,7 +67,7 @@ async def get_message(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
     message = await db.scalar(select(Message).where(
         Message.id == message_id, Message.workspace_id == workspace_id, Message.conversation_id == conversation_id,
     ))
@@ -70,13 +85,9 @@ async def send_message(
     db: Annotated[AsyncSession, Depends(get_db)],
     idempotency_key: UUID | None = Header(default=None),
 ):
-    conv = await get_conversation_or_404(db, workspace_id, conversation_id)
-    account = await db.get(ChannelAccount, conv.channel_account_id, with_for_update=True) if not body.is_note else None
-    if account and enrolled(account):
-        msg = await queue_message(db, account, conv, current_user.id, body, idempotency_key)
-        await db.commit()
-    else:
-        msg = await send_agent_message(db, workspace_id, conv, current_user.id, body)
+    conv = await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
+    msg = await send_agent_message(db, workspace_id, conv, current_user.id, body, idempotency_key=idempotency_key)
+    await db.commit()
     from app.websocket.manager import manager
     await manager.broadcast(
         str(workspace_id),
@@ -92,7 +103,7 @@ async def mark_read(
     current_user: Annotated[User, Depends(require_workspace_member)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    await get_conversation_or_404(db, workspace_id, conversation_id)
+    await get_visible_conversation_or_404(db, workspace_id, conversation_id, current_user.id)
     await db.execute(
         sa_update(Message)
         .where(

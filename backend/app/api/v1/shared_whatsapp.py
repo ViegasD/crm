@@ -13,6 +13,7 @@ from app.channels.whatsapp.meta_cloud import MetaCloudAdapter
 from app.core.database import get_db
 from app.core.encryption import decrypt_payload
 from app.models.channel import ChannelAccount, ChannelCredential
+from app.models.conversation import Conversation
 from app.models.enums import ChannelAccountStatus
 from app.services.message_service import persist_normalized_event
 from app.services.shared_whatsapp import active, apply_status, enrolled, managed_signup, mirror_outbound
@@ -141,6 +142,9 @@ async def receive_delivery(
         raise HTTPException(422, "Unsupported delivery kind")
     await db.commit()
     for msg in changed.values():
+        thread = await db.get(Conversation, msg.conversation_id)
+        if not thread or thread.is_private:
+            continue
         await manager.broadcast(str(body.workspace_id), {
             "type": "message.new", "conversation_id": str(msg.conversation_id), "message_id": str(msg.id),
         })

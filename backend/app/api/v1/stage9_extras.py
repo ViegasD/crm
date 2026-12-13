@@ -426,6 +426,7 @@ async def list_csat(
                 "score": it.score,
                 "feedback": it.feedback,
                 "sent_at": it.sent_at.isoformat(),
+                "delivery_status": it.delivery_status,
                 "responded_at": it.responded_at.isoformat() if it.responded_at else None,
             }
             for it in items

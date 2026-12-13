@@ -12,6 +12,11 @@ import { WebhookEventsTab } from "@/components/settings/webhook-events-tab";
 import { WebhookOpsTab } from "@/components/settings/webhook-ops-tab";
 import { OperationsTab } from "@/components/settings/operations-tab";
 import { ConversationPolicyTab } from "@/components/settings/conversation-policy-tab";
+import { SecurityTab } from "@/components/settings/security-tab";
+import { WebchatTab } from "@/components/settings/webchat-tab";
+import { AssistTab } from "@/components/settings/assist-tab";
+import { CustomerBillingTab } from "@/components/settings/customer-billing-tab";
+import { PrivacyTab } from "@/components/settings/privacy-tab";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -27,6 +32,11 @@ const TABS = [
   "Reopen policy",
   "Webhooks",
   "Webhook ops",
+  "Segurança",
+  "Chat do site",
+  "Assistente",
+  "Cobranças",
+  "Privacidade",
 ] as const;
 type Tab = typeof TABS[number];
 
@@ -68,6 +78,11 @@ export default function SettingsPage() {
         {activeTab === "Reopen policy" && <ConversationPolicyTab />}
         {activeTab === "Webhooks" && <WebhookEventsTab />}
         {activeTab === "Webhook ops" && <WebhookOpsTab />}
+        {activeTab === "Segurança" && <SecurityTab />}
+        {activeTab === "Chat do site" && <WebchatTab />}
+        {activeTab === "Assistente" && <AssistTab />}
+        {activeTab === "Cobranças" && <CustomerBillingTab />}
+        {activeTab === "Privacidade" && <PrivacyTab />}
       </div>
     </div>
   );

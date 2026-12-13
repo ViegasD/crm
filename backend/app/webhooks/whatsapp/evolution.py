@@ -217,6 +217,8 @@ async def receive_event(
     )
 
     started = time.perf_counter()
+    workspace_id, account_id = account.workspace_id, account.id
+    received = []
     try:
         events = adapter.parse_webhook(headers, body)
         if events:
@@ -234,15 +236,14 @@ async def receive_event(
                 body.get("event"),
             )
         for event in events:
-            event.workspace_id = str(account.workspace_id)
-            event.channel_account_id = str(account.id)
+            event.workspace_id = str(workspace_id)
+            event.channel_account_id = str(account_id)
             msg = await persist_normalized_event(db, account, event)
             if msg:
-                await manager.broadcast(
-                    str(account.workspace_id),
-                    {"type": "message.new", "conversation_id": str(msg.conversation_id), "message_id": str(msg.id)},
-                )
+                received.append((str(msg.conversation_id), str(msg.id), event.is_group))
+        await db.commit()
     except Exception as exc:  # noqa: BLE001
+        await db.rollback()
         latency = int((time.perf_counter() - started) * 1000)
         logger.exception("Evolution webhook processing failed")
         from app.services.webhook_retry import schedule_retry
@@ -257,8 +258,15 @@ async def receive_event(
             error_message=str(exc),
             latency_ms=latency,
         )
-        await record_circuit_failure(account.workspace_id, account.id, str(exc))
+        await record_circuit_failure(workspace_id, account_id, str(exc))
         return {"status": "deferred"}
+
+    for conversation_id in {conversation_id for conversation_id, _, is_group in received if is_group}:
+        await manager.broadcast(str(workspace_id), {"type": "conversation.updated", "conversation_id": conversation_id})
+    for conversation_id, message_id, _ in received:
+        await manager.broadcast(str(workspace_id), {
+            "type": "message.new", "conversation_id": conversation_id, "message_id": message_id,
+        })
 
     latency = int((time.perf_counter() - started) * 1000)
     await mark_event_status(event_id, WebhookEventStatus.processed)

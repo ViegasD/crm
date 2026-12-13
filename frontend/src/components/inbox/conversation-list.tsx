@@ -22,6 +22,7 @@ type SpecialView = "mentions" | "snoozed" | null;
 
 interface Props {
   workspaceId: string;
+  refreshVersion: number;
 }
 
 interface SelectionContextValue {
@@ -32,7 +33,7 @@ interface SelectionContextValue {
   clear: () => void;
 }
 
-export function ConversationList({ workspaceId }: Props) {
+export function ConversationList({ workspaceId, refreshVersion }: Props) {
   const [tab, setTab] = useState<ConversationStatus | "all">("open");
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState<string>("");
@@ -47,6 +48,7 @@ export function ConversationList({ workspaceId }: Props) {
   const { conversations, setConversations, activeId, setActiveId, unreadCounts } = useConversationStore();
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     const params: Record<string, unknown> = {
       label_id: labelFilter || undefined,
@@ -62,21 +64,23 @@ export function ConversationList({ workspaceId }: Props) {
     }
     conversationsApi
       .list(workspaceId, params)
-      .then((r) => setConversations(r.data.items ?? [], r.data.total ?? 0))
-      .finally(() => setLoading(false));
-  }, [workspaceId, tab, labelFilter, special, viewId, search]); // eslint-disable-line react-hooks/exhaustive-deps
+      .then((r) => { if (active) setConversations(r.data.items ?? [], r.data.total ?? 0); })
+      .catch(() => undefined)
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [workspaceId, tab, labelFilter, special, viewId, search, refreshVersion, setConversations]);
 
   useEffect(() => {
     labelsApi.list(workspaceId).then((r) => setLabels(r.data ?? []));
     viewsApi.list(workspaceId).then((r) => setViews(r.data ?? []));
   }, [workspaceId]);
 
-  const filtered = conversations.filter((c) =>
+  const filtered = conversations.filter((c) => c.workspaceId === workspaceId && (
     search
       ? c.contactName?.toLowerCase().includes(search.toLowerCase()) ||
         c.contactPhone?.toLowerCase().includes(search.toLowerCase()) ||
         c.lastMessage?.toLowerCase().includes(search.toLowerCase())
-      : true,
+      : true),
   );
 
   const selection: SelectionContextValue = {
@@ -94,7 +98,7 @@ export function ConversationList({ workspaceId }: Props) {
   };
 
   return (
-    <div className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-white">
+    <div className="flex min-h-0 w-full flex-1 flex-col border-r border-border bg-white">
       <div className="px-3 pt-4 pb-2">
         <div className="mb-2 flex items-center justify-between">
           <h1 className="text-base font-semibold text-slate-900">Inbox</h1>

@@ -46,13 +46,22 @@ async def raw_body(request, limit):
     return bytes(data)
 
 
-class SendRequest(Config):
+class AuthorizedConnection(Config):
     workspace_id: Identifier
     connection_id: Identifier
+    access_token: SecretStr | None = None
+
+
+class TemplateQuery(AuthorizedConnection):
+    name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$")
+    after: str | None = Field(default=None, min_length=1, max_length=512)
+
+
+class SendRequest(AuthorizedConnection):
     request_id: Identifier
     payload: dict[str, Any] = Field(min_length=3)
     automated: bool = False
-    access_token: SecretStr | None = None
+    origin_only: bool = False
 
     @field_validator("payload")
     @classmethod
@@ -103,9 +112,11 @@ class RouterService:
 
     @staticmethod
     def crm_route_from_row(app, row):
-        return Route(app=app, waba_id=row["waba_id"], phone_number_id=row["phone_number_id"], bindings=(Binding(
-            product="crm", workspace_id=row["workspace_id"], connection_id=row["connection_id"], can_send=True,
-        ),))
+        return Route(
+            app=app, waba_id=row["waba_id"], phone_number_id=row["phone_number_id"], automation_product="crm",
+            bindings=(Binding(product="crm", workspace_id=row["workspace_id"],
+                              connection_id=row["connection_id"], can_send=True),),
+        )
 
     def targets(self, db, app, waba, value, field):
         metadata = value.get("metadata")
@@ -140,9 +151,14 @@ class RouterService:
         original = row["payload"]
         if not original:
             return
+        private = original.get("_origin_only") is True
+        if private:
+            original = original["graph"]
         self.store.finish_send(db, row["id"], "confirmed", 200, response, self.now())
         for binding in number.bindings:
             if binding.product == row["product"] == "guto":
+                continue
+            if private and binding.product != row["product"]:
                 continue
             self.enqueue(db, number, binding, "outbound", {
                 "message_id": message_id, "graph_payload": original, "origin_product": row["product"],
@@ -247,7 +263,7 @@ class RouterService:
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             raise HTTPException(502, "A Meta não confirmou a configuração do webhook. Tente conectar novamente.") from None
 
-    async def send(self, product, body):
+    def outgoing_connection(self, product, body):
         binding = self.settings.by_binding(product, body.workspace_id, body.connection_id)
         access_token = binding[0].access_token if binding else None
         if not binding and product == "crm" and body.access_token:
@@ -261,14 +277,50 @@ class RouterService:
         if not binding:
             raise HTTPException(403, "Number is not granted to this workspace")
         number, grant = binding
-        if not grant.can_send or (body.automated and number.automation_product != product):
+        if not grant.can_send or access_token is None:
             raise HTTPException(403, "Send not granted")
+        return number, grant, access_token
+
+    async def list_templates(self, product, body):
+        number, _, access_token = self.outgoing_connection(product, body)
+        params = {"fields": "id,name,language,status,category,components,parameter_format", "limit": 50}
+        if body.name:
+            params["name"] = body.name
+        if body.after:
+            params["after"] = body.after
+        try:
+            async with self.client(10) as client:
+                response = await client.get(
+                    f"https://graph.facebook.com/{self.settings.graph_version}/{number.waba_id}/message_templates",
+                    params=params, headers={"Authorization": f"Bearer {access_token.get_secret_value()}"},
+                )
+                response.raise_for_status()
+                result = response.json()
+                items = result["data"]
+                if not isinstance(items, list):
+                    raise ValueError
+                paging = result.get("paging") or {}
+                after = (paging.get("cursors") or {}).get("after") if paging.get("next") else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(502, "A Meta não retornou os modelos deste canal.") from None
+        return {
+            "items": [item for item in items if isinstance(item, dict) and item.get("status") == "APPROVED"],
+            "after": after if isinstance(after, str) and len(after) <= 512 else None,
+        }
+
+    async def send(self, product, body):
+        number, grant, access_token = self.outgoing_connection(product, body)
+        if body.automated and number.automation_product != product:
+            raise HTTPException(403, "Send not granted")
+        if body.origin_only and (product != "crm" or not body.automated):
+            raise HTTPException(403, "Private routing is unavailable for this send")
         channel = [self.settings.apps[number.app].id, number.waba_id, number.phone_number_id]
         intent_id = stable_key(channel, product, grant.workspace_id, grant.connection_id, body.request_id)
-        fingerprint = stable_key(body.payload, body.automated)
+        stored_payload = {"_origin_only": True, "graph": body.payload} if body.origin_only else body.payload
+        fingerprint = stable_key(stored_payload, body.automated)
         created, row = self.store.reserve(
             id=intent_id, channel=channel, product=product, fingerprint=fingerprint,
-            request_id=body.request_id, payload=body.payload, updated_at=self.now(),
+            request_id=body.request_id, payload=stored_payload, updated_at=self.now(),
         )
         if row["fingerprint"] != fingerprint:
             raise HTTPException(409, "Request ID was already used for different content")
@@ -428,6 +480,15 @@ def create_app(settings: Settings, store: Store, transport=None, *, now=time, ru
         except ValidationError:
             raise HTTPException(422, "Invalid send request") from None
         return await service.send(product, body)
+
+    @app.post("/internal/v1/templates")
+    async def templates(request: Request, authorization: str = Header(default="")):
+        product = authenticate(authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else "")
+        try:
+            body = TemplateQuery.model_validate_json(await raw_body(request, 16 * 1024))
+        except ValidationError:
+            raise HTTPException(422, "Invalid template query") from None
+        return await service.list_templates(product, body)
 
     @app.post("/internal/v1/crm-bindings")
     async def provision_crm(request: Request, authorization: str = Header(default="")):

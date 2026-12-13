@@ -34,7 +34,7 @@ from app.schemas.conversation import ConversationTransfer, ConversationUpdate
 from app.schemas.message import SendMessageRequest
 from app.services.canned_response_service import build_render_context, render_template
 from app.services.conversation_service import (
-    get_conversation_or_404,
+    get_visible_conversation_or_404,
     transfer_conversation,
     update_conversation,
 )
@@ -59,7 +59,7 @@ async def run_macro(
     actor: User,
 ) -> MacroExecutionResult:
     result = MacroExecutionResult()
-    conv = await get_conversation_or_404(db, workspace_id, conversation_id)
+    conv = await get_visible_conversation_or_404(db, workspace_id, conversation_id, actor.id)
 
     for action in macro.actions:
         try:
