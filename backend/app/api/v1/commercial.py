@@ -327,7 +327,7 @@ async def lead_board(
     columns: dict[UUID, LeadBoardColumn] = {}
     for lead, _, stage_id, contact_id, contact_name, count, total, _ in rows:
         if stage_id not in columns:
-            columns[stage_id] = LeadBoardColumn(stage_id=stage_id, count=count, total_cents=str(total or 0))
+            columns[stage_id] = LeadBoardColumn(stage_id=stage_id, count=count, total_cents=str(int(total or 0)))
         columns[stage_id].leads.append(LeadOut.model_validate({
             **vars(lead), "contact_id": contact_id, "contact_name": contact_name,
         }))

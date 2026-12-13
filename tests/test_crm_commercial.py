@@ -201,7 +201,7 @@ class CommercialTests(unittest.IsolatedAsyncioTestCase):
         other_lead = await self.call("POST", self.other_conversation + "/lead", who="outsider", other=True,
                                      json={"stage_id": foreign, "interest_value_cents": 500000})
         self.assertEqual(other_lead.status_code, 201)
-        closed = await self.call("POST", self.sibling + "/lead", json={"stage_id": archived, "interest_value_cents": 900})
+        closed = await self.call("POST", self.sibling + "/lead", json={"stage_id": archived, "interest_value_cents": 190000})
         self.assertEqual(closed.status_code, 201)
         self.assertEqual((await self.call("PATCH", "/leads/" + closed.json()["id"], json={"outcome": "won"})).status_code, 200)
         self.assertEqual((await self.call("PATCH", f"/lead-stages/{archived}", who="admin", json={"active": False})).status_code, 200)
@@ -258,7 +258,7 @@ class CommercialTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((searched["count"], searched["total_cents"]), (1, "350"))
         self.assertEqual((await self.call("GET", "/leads/board", params={"q": "%"})).json()[0]["count"], 1)
         won, = (await self.call("GET", "/leads/board", who="peer", params={"outcome": "won"})).json()
-        self.assertEqual((won["stage_id"], won["count"], won["total_cents"]), (archived, 1, "900"))
+        self.assertEqual((won["stage_id"], won["count"], won["total_cents"]), (archived, 1, "190000"))
         self.assertEqual((await self.call("GET", "/leads", params={"cursor_id": last["id"]})).status_code, 422)
 
     async def test_outcomes_conversion_and_demands_are_separate(self):
