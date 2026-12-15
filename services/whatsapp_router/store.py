@@ -48,6 +48,14 @@ crm_bindings = Table(
     Column("connection_id", String(36), nullable=False),
     UniqueConstraint("connection_id"),
 )
+agencia_bindings = Table(
+    "router_agencia_bindings", metadata,
+    Column("app_id", String(32), primary_key=True),
+    Column("phone_number_id", String(32), primary_key=True),
+    Column("waba_id", String(32), nullable=False),
+    Column("workspace_id", String(128), nullable=False),
+    Column("connection_id", String(128), nullable=False, unique=True),
+)
 
 
 class Store:
@@ -86,6 +94,17 @@ class Store:
         with self.transaction() as db:
             db.execute(self.insert(crm_bindings).values(**values).on_conflict_do_nothing())
             stored = self.get_crm_binding(db, values["app_id"], values["phone_number_id"])
+            return stored is not None and dict(stored) == values
+
+    def get_agencia_binding(self, db, app_id, phone_number_id):
+        return db.execute(select(agencia_bindings).where(
+            agencia_bindings.c.app_id == app_id, agencia_bindings.c.phone_number_id == phone_number_id,
+        )).mappings().one_or_none()
+
+    def bind_agencia_number(self, **values):
+        with self.transaction() as db:
+            db.execute(self.insert(agencia_bindings).values(**values).on_conflict_do_nothing())
+            stored = self.get_agencia_binding(db, values["app_id"], values["phone_number_id"])
             return stored is not None and dict(stored) == values
 
     def reserve(self, **values):

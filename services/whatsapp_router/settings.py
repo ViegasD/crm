@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, StringConstraints, field_
 from typing_extensions import Annotated
 
 
-ProductName = Literal["guto", "crm"]
+ProductName = Literal["guto", "crm", "agencia"]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 MetaId = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,32}$")]
 
@@ -47,7 +47,7 @@ class Product(Config):
         if (
             not url.hostname or url.username or url.password or url.query or url.fragment
             or (url.scheme != "https" and not (
-                url.scheme == "http" and url.hostname in {"app", "guto", "crm", "localhost", "127.0.0.1"}
+                url.scheme == "http" and url.hostname in {"app", "guto", "crm", "agenciador", "localhost", "127.0.0.1"}
             ))
         ):
             raise ValueError("Expected HTTPS or an explicit Docker service URL")

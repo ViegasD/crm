@@ -186,6 +186,42 @@ class RouterServiceTest(unittest.TestCase):
         with self.store.transaction() as db:
             self.assertIsNone(self.store.get_crm_binding(db, "11", "33"))
 
+    def test_agencia_onboarding_persists_and_routes_to_the_central_only(self):
+        central = {"token": "local-agencia", "delivery_url": "https://agencia.invalid/deliver", "delivery_token": "relay-agencia"}
+        settings = Settings.model_validate({**FIXTURE, "public_base_url": "https://router.invalid",
+                                            "products": {**FIXTURE["products"], "agencia": central}})
+        callback = "https://router.invalid/webhooks/meta/pilot"
+        phone_callback = None
+
+        def graph(request):
+            nonlocal phone_callback
+            if request.url.host != "graph.facebook.com":
+                return self.transport(request)
+            self.assertEqual(request.headers["Authorization"], "Bearer code-token")
+            if request.url.path.endswith("/22/subscribed_apps"):
+                return httpx.Response(200, json={"data": [{"whatsapp_business_api_data": {"id": "11"}}]})
+            self.assertTrue(request.url.path.endswith("/33"))
+            if request.method == "POST":
+                phone_callback = json.loads(request.content)["webhook_configuration"]["override_callback_uri"]
+                return httpx.Response(200, json={"success": True})
+            return httpx.Response(200, json={"id": "33", "webhook_configuration": {"phone_number": phone_callback}})
+
+        with TestClient(create_app(settings, self.store, httpx.MockTransport(graph), run_worker=False, now=lambda: self.time)) as client:
+            self.api = client
+            data = {"app_id": "11", "phone_number_id": "33", "waba_id": "22", "access_token": "code-token",
+                    "workspace_id": "central", "connection_id": "arthur"}
+            route = "/internal/v1/agencia-bindings"
+            auth = {"Authorization": "Bearer local-agencia"}
+            self.assertEqual(client.post(route, json=data, headers={"Authorization": "Bearer local-crm"}).status_code, 403)
+            message = relay_event(waba="22", phone="33", messages=[{"id": "wamid.central", "type": "text"}])
+            self.assertEqual(self.webhook(message).json(), {"accepted": 0, "unrouted": 1})
+            self.assertEqual(client.post(route, json=data, headers=auth).json(), {"active": True})
+            self.assertEqual(phone_callback, callback)
+            self.assertEqual(client.post(route, json=data, headers=auth).json(), {"active": True})
+            self.assertEqual(self.webhook(message).json(), {"accepted": 1, "unrouted": 0})
+            self.pump(client.app)
+            self.assertEqual([(product, envelope["connection_id"]) for product, envelope in self.posts], [("agencia", "arthur")])
+
     def test_uncertain_send_is_not_repeated_and_signed_status_can_recover_it(self):
         self.timeout_graph = True
         self.assertEqual(self.send("crm").status_code, 503)

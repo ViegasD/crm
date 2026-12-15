@@ -89,6 +89,15 @@ class SignupBinding(Config):
     access_token: SecretStr
 
 
+class AgenciaSignupBinding(Config):
+    workspace_id: Identifier
+    connection_id: Identifier
+    app_id: MetaId
+    waba_id: MetaId
+    phone_number_id: MetaId
+    access_token: SecretStr
+
+
 class RouterService:
     def __init__(self, settings, store, transport, now):
         self.settings = settings
@@ -110,6 +119,16 @@ class RouterService:
             return None
         return self.crm_route_from_row(app, row)
 
+    def agencia_route(self, db, app, waba, phone):
+        if "agencia" not in self.settings.products:
+            return None
+        row = self.store.get_agencia_binding(db, self.settings.apps[app].id, phone)
+        if not row or row["waba_id"] != waba:
+            return None
+        return Route(app=app, waba_id=waba, phone_number_id=phone, bindings=(Binding(
+            product="agencia", workspace_id=row["workspace_id"], connection_id=row["connection_id"],
+        ),))
+
     @staticmethod
     def crm_route_from_row(app, row):
         return Route(
@@ -122,7 +141,8 @@ class RouterService:
         metadata = value.get("metadata")
         phone = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
         if isinstance(phone, str):
-            number = self.settings.by_channel(app, waba, phone) or self.crm_route(db, app, waba, phone)
+            number = (self.settings.by_channel(app, waba, phone) or self.crm_route(db, app, waba, phone)
+                      or self.agencia_route(db, app, waba, phone))
             return (number,) if number else ()
         # Only account lifecycle events are account-scoped. History and messages
         # without a number cannot safely be assigned to a connected workspace.
@@ -218,6 +238,29 @@ class RouterService:
             raise HTTPException(503, "Webhook do WhatsApp indisponível")
         if any(n.app == alias and n.phone_number_id == body.phone_number_id for n in self.settings.numbers):
             raise HTTPException(409, "Este número já tem um vínculo configurado. Revise o compartilhamento antes de conectar.")
+        values = body.model_dump(mode="json", exclude={"access_token"})
+        await self.provision_signup_webhook(alias, body, lambda: self.store.bind_crm_number(**values))
+
+    async def provision_agencia(self, body):
+        alias = next((name for name, app in self.settings.apps.items() if app.id == body.app_id), None)
+        if not alias or not self.settings.public_base_url:
+            raise HTTPException(503, "Webhook do WhatsApp indisponível")
+        linked = self.settings.by_binding("agencia", body.workspace_id, body.connection_id)
+        if linked:
+            number, binding = linked
+            if (number.app, number.waba_id, number.phone_number_id) != (alias, body.waba_id, body.phone_number_id) or binding.can_send:
+                raise HTTPException(409, "O número não corresponde ao vínculo de leitura da Central")
+            await self.provision_signup_webhook(alias, body)
+            return
+        if any(n.app == alias and n.phone_number_id == body.phone_number_id for n in self.settings.numbers):
+            raise HTTPException(409, "O número já está vinculado ao roteador")
+        with self.store.transaction() as db:
+            if self.store.get_crm_binding(db, body.app_id, body.phone_number_id):
+                raise HTTPException(409, "O número já está vinculado ao CRM")
+        values = body.model_dump(mode="json", exclude={"access_token"})
+        await self.provision_signup_webhook(alias, body, lambda: self.store.bind_agencia_number(**values))
+
+    async def provision_signup_webhook(self, alias, body, reserve=None):
         callback = f"{self.settings.public_base_url.rstrip('/')}/webhooks/meta/{alias}"
         verify_token = self.settings.apps[alias].verify_token.get_secret_value()
         subscription_path = f"{body.waba_id}/subscribed_apps"
@@ -250,7 +293,7 @@ class RouterService:
                 if not isinstance(subscriptions, list):
                     raise ValueError
                 subscribed = any(str(item["whatsapp_business_api_data"]["id"]) == body.app_id for item in subscriptions)
-                if not self.store.bind_crm_number(**body.model_dump(mode="json", exclude={"access_token"})):
+                if reserve and not reserve():
                     raise HTTPException(409, "Este número já está vinculado a outro canal do CRM.")
                 if not subscribed and (await graph("POST", subscription_path, json={})).get("success") is not True:
                     raise ValueError
@@ -359,6 +402,14 @@ class RouterService:
         envelope = row["envelope"]
         product = row["product"]
         binding = self.settings.by_binding(product, envelope["workspace_id"], envelope["connection_id"])
+        if not binding and product == "agencia":
+            with self.store.transaction() as db:
+                app = next((alias for alias, meta in self.settings.apps.items() if meta.id == envelope["app_id"]), None)
+                route = self.agencia_route(db, app, envelope["waba_id"], envelope["phone_number_id"]) if app else None
+            if route and (route.bindings[0].workspace_id, route.bindings[0].connection_id) == (
+                envelope["workspace_id"], envelope["connection_id"],
+            ):
+                binding = route, route.bindings[0]
         if not binding and product == "crm":
             with self.store.transaction() as db:
                 app = next((alias for alias, meta in self.settings.apps.items() if meta.id == envelope["app_id"]), None)
@@ -500,6 +551,18 @@ def create_app(settings: Settings, store: Store, transport=None, *, now=time, ru
         except ValidationError:
             raise HTTPException(422, "Invalid CRM binding") from None
         await service.provision_crm(body)
+        return {"active": True}
+
+    @app.post("/internal/v1/agencia-bindings")
+    async def provision_agencia(request: Request, authorization: str = Header(default="")):
+        product = authenticate(authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else "")
+        if product != "agencia":
+            raise HTTPException(403, "Central service authorization required")
+        try:
+            body = AgenciaSignupBinding.model_validate_json(await raw_body(request, 16 * 1024))
+        except ValidationError:
+            raise HTTPException(422, "Invalid Central binding") from None
+        await service.provision_agencia(body)
         return {"active": True}
 
     return app
